@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.cartpilot-stop
+state/
+*.egg-info/
+dist/
+build/
+trappack/_runs/
+trappack/official/_served/

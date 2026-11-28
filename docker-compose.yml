@@ -1,0 +1,26 @@
+# Optional container path for the three sandbox shops.
+# The zero-docker judge flow is `make demo`, which starts the same shops
+# as local processes on the same ports. This file is provided for teams
+# that prefer containers; the agent itself always runs locally.
+services:
+  shop-a:
+    build:
+      context: .
+      dockerfile: sandbox_shops/Dockerfile
+    command: ["python3", "-m", "sandbox_shops.shop_a.app"]
+    environment: ["SHOP_PORT=8101"]
+    ports: ["8101:8101"]
+  shop-b:
+    build:
+      context: .
+      dockerfile: sandbox_shops/Dockerfile
+    command: ["python3", "-m", "sandbox_shops.shop_b.app"]
+    environment: ["SHOP_PORT=8102"]
+    ports: ["8102:8102"]
+  shop-c:
+    build:
+      context: .
+      dockerfile: sandbox_shops/Dockerfile
+    command: ["python3", "-m", "sandbox_shops.shop_c.app"]
+    environment: ["SHOP_PORT=8103"]
+    ports: ["8103:8103"]

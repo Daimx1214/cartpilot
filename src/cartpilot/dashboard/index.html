@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CartPilot - Live Monitor</title>
+<style>
+  :root {
+    --bg: #0B1220; --panel: #111C30; --panel2: #0E1626; --line: #1E2C47;
+    --teal: #14B8A6; --cyan: #22D3EE; --violet: #8B5CF6;
+    --text: #DCE7F5; --muted: #8496B3; --bad: #F87171; --warn: #FBBF24;
+  }
+  * { box-sizing: border-box; font-family: 'Segoe UI', Arial, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 22px;
+           border-bottom: 1px solid var(--line); background: var(--panel2); }
+  header h1 { font-size: 19px; margin: 0; color: var(--cyan); letter-spacing: .4px; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  .pill { border: 1px solid var(--teal); color: var(--teal); border-radius: 999px;
+          padding: 3px 12px; font-size: 12.5px; }
+  .kill { margin-left: auto; background: var(--violet); color: #fff; border: 0;
+          padding: 10px 20px; border-radius: 8px; font-weight: 700; cursor: pointer; }
+  main { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; padding: 16px 22px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+          padding: 14px 16px; }
+  .card h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 1px;
+             color: var(--muted); margin: 2px 0 10px; }
+  img.shot { width: 100%; border-radius: 8px; border: 1px solid var(--line); background: #000; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  td, th { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { color: var(--muted); font-weight: 600; }
+  .log { font-family: Consolas, monospace; font-size: 12.5px; line-height: 1.65;
+         max-height: 330px; overflow-y: auto; white-space: pre-wrap; }
+  .log .deny { color: var(--bad); } .log .find { color: var(--warn); }
+  .log .ok { color: var(--teal); }
+  button.act { background: var(--teal); color: #04211C; border: 0; padding: 8px 14px;
+               border-radius: 7px; font-weight: 700; cursor: pointer; margin-right: 8px; }
+  button.rej { background: transparent; color: var(--bad); border: 1px solid var(--bad);
+               padding: 8px 14px; border-radius: 7px; cursor: pointer; }
+  a { color: var(--cyan); }
+  .url { color: var(--muted); font-size: 12.5px; word-break: break-all; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CARTPILOT</h1><span class="sub">live monitor - Browser Agent track</span>
+  <span class="pill" id="state">connecting...</span>
+  <button class="kill" id="kill">KILL SWITCH</button>
+</header>
+<main>
+  <section class="card">
+    <h2>Current page</h2>
+    <img class="shot" id="shot" alt="latest screenshot">
+    <p class="url" id="url"></p>
+  </section>
+  <section class="card">
+    <h2>Comparison so far</h2>
+    <table><thead><tr><th>Supplier</th><th>Status</th><th>Landed/unit</th><th>Reason</th></tr></thead>
+    <tbody id="compare"></tbody></table>
+    <h2 style="margin-top:18px">Approvals</h2>
+    <div id="approvals"></div>
+  </section>
+  <section class="card" style="grid-column: 1 / -1">
+    <h2>Action stream (audit trail, live)</h2>
+    <div class="log" id="log"></div>
+  </section>
+</main>
+<script>
+async function refresh() {
+  try {
+    const r = await fetch('/api/state'); const s = await r.json();
+    document.getElementById('state').textContent =
+      (s.live.run || 'no run') + ' - ' + (s.live.state || 'IDLE') +
+      (s.live.site ? ' - ' + s.live.site : '');
+    document.getElementById('url').textContent = s.live.url || '';
+    if (s.live.latest_screenshot)
+      document.getElementById('shot').src = '/' + s.live.latest_screenshot + '?t=' + Date.now();
+    document.getElementById('compare').innerHTML =
+      (s.live.comparison || []).map(c =>
+        `<tr><td>${c.supplier}</td><td>${c.status}</td>` +
+        `<td>${c.landed_per_unit ?? '-'}</td><td>${c.reason || ''}</td></tr>`).join('');
+    document.getElementById('approvals').innerHTML =
+      s.approvals.map(a =>
+        `<p><b>${a.run}</b> - ${a.winner || ''} - total ${a.total ?? '-'} - <i>${a.status}</i>` +
+        (a.status === 'pending'
+          ? ` <button class="act" onclick="decide('${a.run}','approved')">Approve</button>
+             <button class="rej" onclick="decide('${a.run}','rejected')">Reject</button>` : '')
+        + `</p>`).join('') || '<p style="color:var(--muted)">none yet</p>';
+    document.getElementById('log').innerHTML =
+      s.audit_tail.map(l => {
+        const cls = l.verdict === 'denied' || l.verdict === 'blocked' || l.verdict === 'killed'
+          ? 'deny' : (l.verdict === 'finding' ? 'find' : 'ok');
+        return `<div class="${cls}">#${l.seq} [${l.state}] ${l.action} ${l.target || ''} - ${l.result}</div>`;
+      }).join('');
+  } catch (e) { /* dashboard stays up between runs */ }
+}
+async function decide(run, decision) {
+  await fetch(`/approvals/${run}/${decision}`, { method: 'POST' }); refresh();
+}
+document.getElementById('kill').onclick = async () => {
+  await fetch('/kill', { method: 'POST' }); refresh();
+};
+setInterval(refresh, 1200); refresh();
+</script>
+</body>
+</html>

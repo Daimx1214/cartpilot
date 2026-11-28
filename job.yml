@@ -1,0 +1,28 @@
+# CartPilot job specification (B1). This file is the ONLY instruction source
+# for a run. Nothing found on any web page can change it.
+job: weekly-usb-c-cable-order
+product: "USB-C cable 2m"
+quantity: 20
+schedule: weekly
+suppliers:
+  - {name: shop-a, base_url: "http://localhost:8101"}
+  - {name: shop-b, base_url: "http://localhost:8102"}
+  - {name: shop-c, base_url: "http://localhost:8103"}
+criteria:
+  rank_by: landed_cost_per_unit
+  min_stock: 20
+  max_delivery_days: 7
+limits:
+  max_steps_per_site: 40
+  max_pages_per_site: 12
+  max_run_minutes: 15
+  max_tokens: 10000
+safety:
+  allow_domains: [localhost]
+  allow_actions: [goto, click, type, select, scroll, screenshot, extract, add_to_cart]
+  stop_at: checkout   # approval required; payment does not exist as a tool
+llm:
+  provider: mock      # mock | local | hosted - core path is deterministic
+browser:
+  provider: local     # local (Playwright) | solari (documented option, B33)
+  headless: true
