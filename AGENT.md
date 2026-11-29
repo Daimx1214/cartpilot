@@ -59,20 +59,27 @@ AWAIT_APPROVAL, evidence `evidence/realworld/SHIPPED_PATH_RUN.md`).
   validated and written to the audit log before use. Rung 5 is
   implemented (numbered inventory, schema-validated pick,
   code-built selector, gated, audit-logged) and off by default.
-  Measured live on Nov 29, 2026 (`docs/rung5-measurement.md`): on a
-  test page rungs 1–4 cannot solve, median 5/5 (range 5–5, total
-  15/15 over three rounds of five trials) correct picks with both
-  the installed base model and the locally tuned model — with
-  temperature 0, thinking disabled (Qwen3's default thinking mode
-  collapsed its JSON answers to empty objects), a majority of
+  Measured live on Nov 29, 2026 (`docs/rung5-measurement.md`),
+  with temperature 0, thinking disabled (Qwen3's default thinking
+  mode collapsed its JSON answers to empty objects), a majority of
   three calls required, a 60 s call timeout, and a post-pick
-  plausibility check. One page, small samples: the claim is that
-  measurement, nothing broader — an independent re-run under heavy
-  load the same day with the previous two-call rule scored 2/5 and
-  4/5, all misses safe no-picks, and an ultra-strict audit re-run
-  with the current rule under load scored 3/5 and 4/5, again zero
-  wrong picks (history kept in `docs/rung5-measurement.md`). Deterministic rungs 1–4 carry every
-  sandbox control.
+  plausibility check. The current measurement spans FOUR pages
+  rungs 1–4 cannot solve (three rounds of five trials per model
+  per page, idle): both models scored 15/60 correct in total —
+  15/15 on the original 'Snag this deal' page, 0/15 with all
+  no-picks on 'Claim yours' and 'Make it mine', and 0/15 with
+  15 WRONG picks on 'Own it today', where both models
+  majority-picked the "+" quantity button and the plausibility
+  check had no conflicting phrase to reject in a symbol-only
+  label. Earlier single-page samples recorded zero wrong picks
+  (15/15 idle; 2/5, 4/5 and later 3/5, 4/5 under load, all misses
+  no-picks); the broader sample shows that does not generalise.
+  The multi-page loaded re-run completed 33 of 40 planned trials
+  (VM restarts ended it; not re-run): all 33 were safe no-picks,
+  zero correct and zero wrong under load.
+  The claim is these measurements, nothing broader (history kept
+  in `docs/rung5-measurement.md`). Deterministic rungs 1–4 carry
+  every sandbox control.
 - **Keenable (B34):** if a product cannot be found in a supplier's own
   search, the agent may consult the Keenable search API once for a
   lead, using `KEENABLE_API_KEY` read from the local `.env` (never

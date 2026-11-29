@@ -269,27 +269,30 @@ The weaknesses this pass set out to close, and what actually happened:
   three consecutive AWAIT_APPROVAL completions on the blind shop —
   `evidence/blind/BLIND_RUN.md` summarises the set and keeps the
   early failures on the record.
-- **Rung 5, measured** (`docs/rung5-measurement.md`). On a test page
-  rungs 1–4 provably cannot solve, the local provider's pick now
+- **Rung 5, measured** (`docs/rung5-measurement.md`). On test pages
+  rungs 1–4 provably cannot solve, the local provider's pick
   requires a **majority of three calls** (temperature 0, fixed
-  seed, 60 s timeout) plus a post-pick plausibility check.
-  Measured in three rounds of five trials per model on an idle
-  machine: **median 5/5, range 5–5, total 15/15 correct picks for
-  both `qwen3-base` and the locally-tuned model, zero wrong
-  picks.** Majority-of-three and the longer timeout replaced the
-  earlier two-agreeing-calls / 30 s rule after an independent
-  re-run under heavy parallel load scored 2/5 and 4/5 — every miss
-  a safe no-pick caused by a timeout or a single wandering call,
-  which the majority rule no longer lets veto two consistent
-  answers. A later ultra-strict audit re-run with the current
-  rule, again under heavy load, scored 3/5 and 4/5 (zero wrong
-  picks; history in `docs/rung5-measurement.md`): the 15/15 is
-  an idle-machine figure, and under load rung 5 degrades to safe
-  no-picks rather than wrong picks. The full history, including the 0/5 root cause (Qwen3's
-  default thinking mode collapsing its JSON answer; thinking is
-  now disabled for these calls), is in `docs/rung5-measurement.md`.
-  One page, small samples: the claim is these measurements,
-  nothing broader.
+  seed, 60 s timeout) plus a post-pick plausibility check. The
+  first measurement was a single page; the current one is FOUR
+  product pages with invented buy labels, three rounds of five
+  trials per model per page, idle machine — and it is much less
+  flattering: **both models scored 15/60 correct in total, all 15
+  on the original 'Snag this deal' page (15/15 there). On 'Claim
+  yours' and 'Make it mine' every trial ended in a safe no-pick
+  (0/15 each). On 'Own it today' every trial was a WRONG pick
+  (15/15 wrong, both models): the models majority-picked the "+"
+  quantity button — the symbol reads as "add" — and a symbol-only
+  label gives the plausibility check no conflicting phrase to
+  reject.** Earlier single-page samples (15/15 idle; 2/5 and 4/5,
+  then 3/5 and 4/5, under load) recorded zero wrong picks; that
+  was true of those samples, and the broader sample shows it does
+  not generalise. The multi-page loaded re-run completed 33 of
+  40 planned trials before the build VM restarted (not re-run):
+  every completed loaded trial was a safe no-pick — zero correct,
+  zero wrong — rung 5 effectively abstains under that load. Rung 5 remains off by default and advisory-only;
+  the full history, including the 0/5 root cause (Qwen3's default
+  thinking mode collapsing its JSON answer; thinking is now
+  disabled for these calls), is in `docs/rung5-measurement.md`.
 - **Headed mode, exercised** (evidence in `evidence/headed/`). A
   full demo ran headed under Xvfb (`xvfb-run`), ending
   AWAIT_APPROVAL with "browser mode: headed" in its trace, and
@@ -328,16 +331,18 @@ The weaknesses this pass set out to close, and what actually happened:
   calls must agree, the agreed element must plausibly match the
   intent, code builds the selector, and every use is gated and
   written to the audit log before it runs. It is off by default
-  (mock provider). Measured live on this machine over three rounds
-  of five trials per model: median 5/5, range 5–5, 15/15 total per
-  model on the one test page rungs 1–4 cannot solve
-  (`docs/rung5-measurement.md`) — a small, single-page sample,
-  stated as such; an earlier same-day re-run under heavy load with
-  the previous two-call rule scored lower with only safe no-picks
-  (see the same file). Deterministic rungs
-  1–4 still carry every control in the sandbox, including Shop C's
-  rotating button labels, and when rung 5 cannot help the ladder
-  gives up cleanly rather than guessing.
+  (mock provider). Measured live on this machine over four test
+  pages (three rounds of five trials per model per page,
+  `docs/rung5-measurement.md`): 15/60 correct picks per model —
+  perfect on the one page shape it was first measured on, safe
+  no-picks on two pages, and systematically WRONG picks (the "+"
+  quantity button) on the fourth. Stated plainly: rung 5 is a
+  narrow, unreliable fallback, not a general solution, and the
+  earlier single-page 15/15 figure does not generalise.
+  Deterministic rungs 1–4 still carry every control in the
+  sandbox, including Shop C's rotating button labels, and when
+  rung 5 cannot help the ladder gives up cleanly rather than
+  guessing.
 - Setup still has one irreducible case: on a machine with **no**
   usable browser in any tier, one successful ~200 MB Chromium
   download is unavoidable (setup retries it 3 times). Everything

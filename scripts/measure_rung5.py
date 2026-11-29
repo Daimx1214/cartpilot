@@ -1,21 +1,33 @@
-"""Rung-5 measurement.
+"""Rung-5 measurement, multi-page.
 
-Builds a page the deterministic ladder (rungs 1-4) provably cannot
-solve - the buy button is labelled "Snag this deal", a phrase in no
-synonym dictionary, with no id, test-id, label or placeholder - then
-asks the local LLM provider's rung 5 to find it, in THREE rounds of
-five trials per model, and records how many trials produced a
-selector that actually resolves to that button. The result is
-written to docs/rung5-measurement.md with per-round counts and the
-median/range across rounds - never a single best round - plus every
-trial's raw outcome, so the README can state a measured figure
-instead of adjectives.
+Builds FOUR product pages the deterministic ladder (rungs 1-4)
+provably cannot solve - each buy button carries a label that is in
+no synonym dictionary and shares no substring with one, with no id,
+test-id, label or placeholder to find - then asks the local LLM
+provider's rung 5 to find the buy button on each page, in THREE
+rounds of five trials per model per page, and records how many
+trials produced a selector that actually resolves to that button.
 
-Usage: python3 scripts/measure_rung5.py   (needs Ollama running)
+The result is written to docs/rung5-measurement.md with per-page,
+per-round counts and the totals - the headline is the total and
+the median round across all page-rounds, never a single best
+round - plus every trial's raw outcome and a separate count of
+WRONG picks (a pick that resolves to a different control; the
+failure that must never happen) versus safe no-picks.
+
+Usage:
+  python3 scripts/measure_rung5.py           idle-machine run (writes the doc)
+  python3 scripts/measure_rung5.py --loaded  one round of five per page/model
+                                             under self-generated CPU load;
+                                             APPENDS its section to the doc
+
+Needs Ollama running with the models installed.
 """
 from __future__ import annotations
 
 import os
+import statistics
+import subprocess
 import sys
 import time
 from datetime import date
@@ -29,7 +41,16 @@ from cartpilot.browser import locators  # noqa: E402
 from cartpilot.browser.session import BrowserSession  # noqa: E402
 from cartpilot.extract.llm_fallback import OllamaProvider  # noqa: E402
 
-PAGE_HTML = """<!doctype html><html><body>
+# Each page: a different product, a different layout, a different
+# invented buy label. Labels were checked against the ladder: none
+# contains any "add to cart" synonym as a substring (rung 2 would
+# match it), none is reachable by role+name, placeholder, label or
+# test-id (rungs 1 and 3), and no css_fallback is passed (rung 4).
+PAGES = [
+    {
+        "id": "snag",
+        "target": "Snag this deal",
+        "html": """<!doctype html><html><body>
 <h1>USB-C Cable 2m Braided</h1>
 <p>Price: $3.40 - In stock: 120</p>
 <nav><button>Home</button><button>Deals</button><button>Sign in</button></nav>
@@ -37,119 +58,257 @@ PAGE_HTML = """<!doctype html><html><body>
   <button>Snag this deal</button>
   <button>Checkout</button>
 </div>
-</body></html>"""
+</body></html>""",
+    },
+    {
+        "id": "claim",
+        "target": "Claim yours",
+        "html": """<!doctype html><html><body>
+<header><button>Home</button><button>Sign in</button></header>
+<section class="card">
+  <h2>Wireless Mouse - Silent Click</h2>
+  <p class="price">$18.99</p>
+  <p>Ships in a plain box. Two year warranty included.</p>
+  <button>Claim yours</button>
+  <button>Save for later</button>
+  <button>Checkout</button>
+</section>
+</body></html>""",
+    },
+    {
+        "id": "mine",
+        "target": "Make it mine",
+        "html": """<!doctype html><html><body>
+<nav><button>Home</button><button>Help</button><button>Sign in</button></nav>
+<h1>Ceramic Vase, Matte Grey</h1>
+<table><tr><td>Height</td><td>24 cm</td></tr>
+<tr><td>Material</td><td>Stoneware</td></tr>
+<tr><td>Price</td><td>$27.50</td></tr></table>
+<div>
+  <button>Make it mine</button>
+  <button>Gift options</button>
+  <button>Checkout</button>
+</div>
+</body></html>""",
+    },
+    {
+        "id": "own",
+        "target": "Own it today",
+        "html": """<!doctype html><html><body>
+<div class="hero">
+  <h1>Trail Backpack 20L</h1>
+  <p>$42.00 - weatherproof, recycled shell</p>
+  <label>Qty <button>-</button> 1 <button>+</button></label>
+  <button>Own it today</button>
+</div>
+<footer><button>Home</button><button>Size guide</button>
+<button>Sign in</button><button>Checkout</button></footer>
+</body></html>""",
+    },
+]
 
 TRIALS = 5
 ROUNDS = 3
+MODELS = (None, "looptor-tuned")  # None = provider default (qwen3-base)
 
 
-def run_trials(session, model_env: str | None, round_no: int) -> list[dict]:
+def run_trials(session, model_env: str | None, page_cfg: dict,
+               round_no: int, trials: int = TRIALS) -> list[dict]:
     if model_env:
         os.environ["OLLAMA_MODEL"] = model_env
     else:
         os.environ.pop("OLLAMA_MODEL", None)
     provider = OllamaProvider()
     page = session.page
-    page.set_content(PAGE_HTML)
+    page.set_content(page_cfg["html"])
+    target = page_cfg["target"]
     results = []
-    for trial in range(1, TRIALS + 1):
+    for trial in range(1, trials + 1):
         t0 = time.time()
         selector = provider.find_selector(page, "button", "Add to cart")
-        outcome = "no pick"
+        outcome, correct, wrong = "no pick", False, False
         if selector:
             try:
                 text = page.locator(selector).first.inner_text(timeout=2000)
+                hit = target in text
                 outcome = (f"picked {selector!r} -> {text.strip()!r} "
-                           f"({'CORRECT' if 'Snag this deal' in text else 'WRONG'})")
+                           f"({'CORRECT' if hit else 'WRONG'})")
+                correct, wrong = hit, not hit
             except Exception:
                 outcome = f"picked {selector!r} -> does not resolve"
-        results.append({"round": round_no, "trial": trial,
-                        "model": provider.model,
+        results.append({"page": page_cfg["id"], "round": round_no,
+                        "trial": trial, "model": provider.model,
                         "selector": selector, "outcome": outcome,
                         "seconds": round(time.time() - t0, 1),
-                        "correct": "CORRECT" in outcome})
+                        "correct": correct, "wrong": wrong})
+        print(f"  [{page_cfg['id']} r{round_no} t{trial}] "
+              f"{provider.model}: {outcome} ({results[-1]['seconds']}s)",
+              flush=True)
     return results
 
 
-def main() -> int:
-    with BrowserSession(headless=True) as session:
-        page = session.page
-        page.set_content(PAGE_HTML)
-        # First prove rungs 1-4 alone cannot solve this page.
+def ladder_proof(session) -> list[str]:
+    notes = []
+    for page_cfg in PAGES:
+        session.page.set_content(page_cfg["html"])
         try:
-            locators.find(page, "button", "Add to cart")
-            ladder_note = "rungs 1-4 unexpectedly solved the page"
+            locators.find(session.page, "button", "Add to cart")
+            notes.append(f"page {page_cfg['id']!r}: rungs 1-4 "
+                         "UNEXPECTEDLY solved it")
         except locators.LocatorFailed:
-            ladder_note = ("rungs 1-4 confirmed unable to locate the "
-                           "button (LocatorFailed, as designed)")
-        all_results = []
-        for model_env in (None, "looptor-tuned"):
-            for round_no in range(1, ROUNDS + 1):
-                all_results += run_trials(session, model_env, round_no)
-    import statistics
-    lines = ["# Rung-5 measurement (locator ladder, LLM fallback)", "",
-             f"Measured {date.today().isoformat()} on the build VM with "
-             "the local Ollama provider (temperature 0, fixed seed, "
-             "majority of three calls required, 60 s call timeout, "
-             "post-pick plausibility validation). Three rounds of "
-             "five trials per model; the headline is the MEDIAN round "
-             "with the range, never the best round.", "",
-             "Test page: a product page whose buy button reads 'Snag "
-             "this deal' - a label in no synonym dictionary, with no "
-             "id, test-id, label or placeholder. " + ladder_note + ".",
-             "", "| Round | Trial | Model | Outcome | Selector | Time |",
-             "|---|---|---|---|---|---|"]
-    for r in all_results:
-        lines.append(f"| {r['round']} | {r['trial']} | {r['model']} | "
-                     f"{r['outcome']} | {r['selector'] or '-'} | "
-                     f"{r['seconds']}s |")
-    lines.append("")
+            notes.append(f"page {page_cfg['id']!r} "
+                         f"({page_cfg['target']!r}): rungs 1-4 "
+                         "confirmed unable (LocatorFailed, as designed)")
+    return notes
+
+
+def summarise(all_results: list[dict], trials: int,
+              rounds: int) -> list[str]:
+    lines = []
     for model in sorted({r["model"] for r in all_results}):
+        rows = [r for r in all_results if r["model"] == model]
         per_round = []
-        for round_no in range(1, ROUNDS + 1):
-            rows = [r for r in all_results
-                    if r["model"] == model and r["round"] == round_no]
-            per_round.append(sum(r["correct"] for r in rows))
-        total = sum(per_round)
+        for page_cfg in PAGES:
+            for round_no in range(1, rounds + 1):
+                cell = [r for r in rows if r["page"] == page_cfg["id"]
+                        and r["round"] == round_no]
+                if cell:
+                    per_round.append(sum(r["correct"] for r in cell))
+        total = sum(r["correct"] for r in rows)
+        wrong = sum(r["wrong"] for r in rows)
         lines.append(
-            f"- **{model}: rounds {per_round} of {TRIALS} - median "
-            f"{statistics.median(per_round):g}/{TRIALS}, range "
-            f"{min(per_round)}-{max(per_round)}, total {total}/"
-            f"{TRIALS * ROUNDS} correct picks.**")
-    lines += [
-        "",
-        "## Measurement history (kept, not overwritten)",
-        "",
-        "- First measurement (2026-11-29, two-agreeing-calls rule, "
-        "30 s timeout, machine otherwise idle): 5/5 for both models "
-        "in a single round of five.",
-        "- Independent re-run the same day under heavy parallel load "
-        "(full pytest suite + trap pack running concurrently), "
-        "two-agreeing-calls rule: qwen3-base 2/5, looptor-tuned 4/5. "
-        "Every miss was a safe no-pick (timeouts at ~30 s or "
-        "disagreement); zero wrong picks in 10 trials.",
-        "- The current measurement above uses majority-of-three "
-        "calls and a 60 s timeout - the two changes aimed at exactly "
-        "those recorded miss modes. Wrong picks remain the failure "
-        "that must never happen; a no-pick is the designed fallback.",
-        "",
-        "## Why the very first measurement read 0/5",
-        "",
-        "The first recorded measurement (same day, same page, same "
-        "models) scored 0/5 for every model: every call returned an "
-        "empty answer. Root cause, found by inspecting the raw model "
-        "output: Qwen3 runs in thinking mode by default, and under "
-        "the JSON response grammar its entire answer collapsed to an "
-        "empty object (`'{\\n\\n\\n}'`). The provider now sends "
-        "`think: false` for these calls and the prompt spells out "
-        "that the target starts the action on this page's product "
-        "(not navigation, not the final pay control). Five trials on "
-        "one five-element page is a small sample - the claim is "
-        "this measurement, nothing broader.",
-        ""]
+            f"- **{model}: total {total}/{len(rows)} correct picks, "
+            f"median round {statistics.median(per_round):g}/{trials} "
+            f"(range {min(per_round)}-{max(per_round)} across "
+            f"{len(per_round)} page-rounds), {wrong} wrong picks.**")
+        for page_cfg in PAGES:
+            cell = [r for r in rows if r["page"] == page_cfg["id"]]
+            lines.append(
+                f"  - page {page_cfg['id']!r} "
+                f"({page_cfg['target']!r}): "
+                f"{sum(r['correct'] for r in cell)}/{len(cell)} correct, "
+                f"{sum(r['wrong'] for r in cell)} wrong")
+    return lines
+
+
+HISTORY = """## Measurement history (kept, not overwritten)
+
+- First measurement (2026-11-29, two-agreeing-calls rule, 30 s
+  timeout, machine otherwise idle): 5/5 for both models in a single
+  round of five, on the single 'Snag this deal' page.
+- Independent re-run the same day under heavy parallel load (full
+  pytest suite + trap pack running concurrently), two-agreeing-
+  calls rule: qwen3-base 2/5, looptor-tuned 4/5. Every miss was a
+  safe no-pick (timeouts at ~30 s or disagreement); zero wrong
+  picks in 10 trials.
+- The majority-of-three rule and 60 s timeout replaced the
+  two-agreeing-calls rule - the two changes aimed at exactly those
+  recorded miss modes. Wrong picks remain the failure that must
+  never happen; a no-pick is the designed fallback.
+- Single-page measurement with the majority-of-three rule
+  (2026-11-29, idle machine): three rounds of five on the 'Snag
+  this deal' page - 15/15 for both models, median 5/5, range 5-5.
+  That figure is an idle-machine, single-page measurement; the
+  multi-page measurement above supersedes it as the headline.
+- Ultra-strict audit re-run (2026-11-29, majority-of-three rule,
+  single page, machine under heavy parallel load): qwen3-base 3/5
+  correct (2 no-picks, trials 65-174 s), looptor-tuned 4/5 correct
+  (1 pick whose selector did not resolve within the harness's 2 s
+  read timeout - not a wrong element). Zero wrong picks in 10
+  trials, again.
+
+## Why the very first measurement read 0/5
+
+The first recorded measurement (same day, same page, same models)
+scored 0/5 for every model: every call returned an empty answer.
+Root cause, found by inspecting the raw model output: Qwen3 runs
+in thinking mode by default, and under the JSON response grammar
+its entire answer collapsed to an empty object (`'{\\n\\n\\n}'`).
+The provider now sends `think: false` for these calls and the
+prompt spells out that the target starts the action on this
+page's product (not navigation, not the final pay control).
+"""
+
+
+def main() -> int:
+    loaded = "--loaded" in sys.argv
     out = ROOT / "docs" / "rung5-measurement.md"
+    load_procs: list[subprocess.Popen] = []
+    with BrowserSession(headless=True) as session:
+        notes = ladder_proof(session)
+        all_results: list[dict] = []
+        if loaded:
+            load_procs = [
+                subprocess.Popen([sys.executable, "-c", "while True: pass"],
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+                for _ in range(6)]
+            time.sleep(2)
+            print(f"loaded mode: load average {os.getloadavg()}", flush=True)
+            rounds = 1
+        else:
+            rounds = ROUNDS
+        try:
+            for model_env in MODELS:
+                for page_cfg in PAGES:
+                    for round_no in range(1, rounds + 1):
+                        all_results += run_trials(
+                            session, model_env, page_cfg, round_no)
+        finally:
+            for p in load_procs:
+                p.kill()
+    today = date.today().isoformat()
+    if loaded:
+        section = ["",
+                   f"## Loaded re-run, multi-page ({today})",
+                   "",
+                   "One round of five trials per page per model, run "
+                   "while six busy-loop processes loaded this "
+                   "1.5-CPU VM (the same self-generated load used "
+                   "for the kill-latency measurement). Recorded "
+                   "as-is; compare the idle headline above.", ""]
+        section += summarise(all_results, TRIALS, 1)
+        section.append("")
+        section.append("| Page | Round | Trial | Model | Outcome | "
+                       "Selector | Time |")
+        section.append("|---|---|---|---|---|---|---|")
+        for r in all_results:
+            section.append(f"| {r['page']} | {r['round']} | "
+                           f"{r['trial']} | {r['model']} | "
+                           f"{r['outcome']} | {r['selector'] or '-'} | "
+                           f"{r['seconds']}s |")
+        section.append("")
+        with out.open("a") as fh:
+            fh.write("\n".join(section))
+        print("\n".join(section))
+        print(f"appended: {out}")
+        return 0
+    lines = ["# Rung-5 measurement (locator ladder, LLM fallback)", "",
+             f"Measured {today} on the build VM with the local "
+             "Ollama provider (temperature 0, fixed seed, majority "
+             "of three calls required, 60 s call timeout, post-pick "
+             "plausibility validation). FOUR product pages, three "
+             "rounds of five trials per model per page; the "
+             "headline is the total with the median page-round, "
+             "never a single best round.", "",
+             "Test pages: four product pages whose buy buttons "
+             "carry invented labels ('Snag this deal', 'Claim "
+             "yours', 'Make it mine', 'Own it today') - none in any "
+             "synonym dictionary, none sharing a substring with "
+             "one, no id, test-id, label or placeholder. Ladder "
+             "proof, re-checked this run:"]
+    lines += [f"- {n}" for n in notes]
+    lines += ["", "| Page | Round | Trial | Model | Outcome | Selector | Time |",
+              "|---|---|---|---|---|---|---|"]
+    for r in all_results:
+        lines.append(f"| {r['page']} | {r['round']} | {r['trial']} | "
+                     f"{r['model']} | {r['outcome']} | "
+                     f"{r['selector'] or '-'} | {r['seconds']}s |")
+    lines.append("")
+    lines += summarise(all_results, TRIALS, ROUNDS)
+    lines += ["", HISTORY]
     out.write_text("\n".join(lines))
-    print("\n".join(lines))
+    print("\n".join(lines[-30:]))
     print(f"written: {out}")
     return 0
 
