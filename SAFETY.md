@@ -13,11 +13,21 @@ and the known limits.
    is audited as `killed` and the run halts. Measured halt latency:
    0.53–0.82 s across recorded W11 trap runs on an idle machine
    (0.62 s in the committed `TRAP_PACK_RESULTS.md`; target < 2 s).
-   Under heavy shared-CPU load the same measurement has exceeded
-   the target (2.39 s and 2.80 s, recorded Nov 29, 2026 during an
-   ultra-strict audit on a loaded VM; standalone re-runs passed
-   inside 2 s) — the check itself is before every action, but the
-   in-flight browser call unwinds at the machine's speed. A STOP file that is
+   Enforcement is three-layered: the gate checks before every
+   action, the tool layer re-checks inside chunked waits, and a
+   watchdog thread polls the STOP file during the run and, the
+   moment it appears, SIGKILLs the session's Chromium tree at OS
+   level — the sync Playwright API cannot be called from another
+   thread, so an in-flight call can only be aborted from outside
+   the driver. Recorded history: before the watchdog existed, the
+   same measurement under heavy shared-CPU load exceeded the
+   target (2.39 s and 2.80 s, Nov 29, 2026, ultra-strict audit;
+   standalone re-runs passed inside 2 s) because the in-flight
+   call unwound at the machine's speed. With the watchdog, the
+   W11 scenario (`scripts/measure_kill_latency.py`, Nov 29, 2026)
+   measured 0.14–0.23 s idle and 0.59–0.88 s under generated CPU
+   load (six busy-loop processes on this 1.5-CPU VM), every run
+   HALTED. A STOP file that is
    already present when a run *starts* makes the run refuse to start
    at all — it records a HALTED trace and audit line and contacts no
    supplier. A run never clears the switch itself; clearing is an
@@ -184,17 +194,22 @@ trusting this log as evidence against a determined writer.
   the gate, the allowlists, the network block and the missing payment
   capability hold even if a page's text is never flagged.
 - Allowlists ship tight: the sandbox job allows `localhost` only;
-  the price-watch job names exactly its two practice stores.
+  the price-watch job names exactly its three practice stores.
   Widening them is a human configuration decision per supplier; the
   agent cannot widen them itself.
 - Extraction prefers labelled fields. An unlabelled page produces an
   honest "missing fields" exclusion rather than a guessed price.
-- The kill switch is checked between actions; a single in-flight
-  browser call can finish first. Measured end-to-end halt latency
-  stayed under the 2 s target in every idle-machine test; under
-  heavy shared-CPU load two recorded runs measured 2.4–2.8 s
-  (Nov 29, 2026), so the 2 s figure is a target the mechanism
-  meets on an unloaded machine, not a guarantee under load.
+- The kill switch is checked between actions, and the watchdog
+  aborts a single in-flight browser call by killing the browser
+  process tree, so the call cannot simply finish first. Measured
+  end-to-end halt latency: under the 2 s target in every
+  idle-machine test, and 0.59–0.88 s across three runs under
+  generated CPU load after the watchdog was added (Nov 29, 2026);
+  before the watchdog, two loaded runs measured 2.4–2.8 s. The
+  2 s figure remains a target, not a guarantee: the watchdog's
+  own poll-and-kill path runs on the same loaded CPU, so a still
+  more hostile machine could stretch it — the recorded loaded
+  numbers above are what this machine actually did.
 - The audit hash chain is **unkeyed** on any line written without a
   key (the committed sample chain is unkeyed; lines written after
   `make setup` has generated a key are HMAC-keyed — see above).

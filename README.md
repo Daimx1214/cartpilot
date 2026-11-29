@@ -14,7 +14,7 @@ a web page asking nicely.
 
 The headline job runs against three local sandbox shops (no real
 accounts, no real money, $0 cost); a second shipped job runs the same
-Controller against two real public practice stores in a separate,
+Controller against three real public practice stores in a separate,
 labelled price-watch mode (below). Supplier pages are treated as
 hostile until proven otherwise: instructions hidden in comments,
 footers, alt text, meta tags or base64 are recorded as *findings* —
@@ -91,8 +91,8 @@ two of the three shops stock, so the Keenable search assist genuinely
 fires for the missing supplier (run `r_0003`: live API answer
 "ok (5 result(s))", winner shop-a at $11.44/unit). And
 `job-pricewatch.yml` runs the **shipped Controller itself** against
-two real practice stores (SauceDemo, DemoBlaze) through first-class
-storefront adapters — see "Beyond the sandbox" below. It uses the
+three real practice stores (SauceDemo, DemoBlaze, Toolshop) through
+first-class storefront adapters — see "Beyond the sandbox" below. It uses the
 separate **price-watch mode**: real shops publish a price but not
 stock/delivery, so the ranking is on unit price alone and every
 unpublished field is flagged UNVERIFIED on the result and the
@@ -149,14 +149,19 @@ test accounts, labelled as such, and work nowhere else.
   `.cartpilot-stop` file) halts a run mid-flight — measured at
   0.53–0.82 s across recorded trap runs on an idle machine (0.62 s
   in the committed `TRAP_PACK_RESULTS.md`), target < 2 s. The
-  wall-clock figure is load-sensitive: an ultra-strict audit on
-  Nov 29, 2026, run while this shared VM was under heavy parallel
-  load, recorded 2.39 s (pytest) and 2.80 s (trap W11) — over
-  target — while the same checks run standalone passed inside
-  2 s. The switch is checked before every action and inside
-  chunked waits, so no further action is ever sent after it
-  engages; how fast the in-flight call unwinds depends on the
-  machine. A STOP file that is
+  switch is checked before every action and inside chunked waits,
+  and a watchdog thread polls the STOP file during the run: the
+  moment it appears, the watchdog force-kills the browser at OS
+  level, aborting whatever call is in flight instead of waiting
+  for it to return. History, honestly: before the watchdog, an
+  ultra-strict audit on Nov 29, 2026, under heavy parallel load,
+  recorded 2.39 s (pytest) and 2.80 s (trap W11) — over target —
+  because a single in-flight call unwound at the loaded machine's
+  speed. With the watchdog, the same W11 scenario measured by
+  `scripts/measure_kill_latency.py` (Nov 29, 2026) came back at
+  0.14–0.23 s idle and 0.59–0.88 s under generated CPU load (six
+  busy-loop processes on this 1.5-CPU VM), every run HALTED. No
+  further action is ever sent after the switch engages. A STOP file that is
   already present when a run starts makes the run refuse (recorded
   as HALTED); clearing it is an explicit operator action
   (`cartpilot reset`, or `--clear-stop` on run/demo/schedule) —
@@ -220,7 +225,14 @@ The weaknesses this pass set out to close, and what actually happened:
   recognised, nothing filled, completing control never clicked.
   **DemoBlaze** (no account exists or is needed): 9 listings read,
   Samsung galaxy s6 added (rung 2), cart verified, "Place Order"
-  present and unclicked. The job runs in **price-watch mode**: the
+  present and unclicked. A third adapter, **Toolshop**
+  (practicesoftwaretesting.com; no account needed for browsing or
+  the cart), joined the same job later the same day — recorded run
+  `r_0008`: 9 listings read, Combination Pliers added (rung 1),
+  cart verified by re-reading, stopped on the cart step of the
+  checkout wizard with "Proceed to checkout" present and
+  unclicked; at $14.15 it won that run's three-shop comparison.
+  The job runs in **price-watch mode**: the
   winner (saucedemo, $29.99 vs $360.00) is ranked on unit price
   only, and shipping/stock/delivery — published by neither shop —
   are flagged UNVERIFIED on the table and the approval item, never
