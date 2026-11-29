@@ -35,8 +35,9 @@ failing loudly. On this build VM the cached build is one revision
 behind Playwright's expectation, so tier 2 is what runs — setup says
 so in its output instead of pretending otherwise.
 
-Expected result: `run r_0001: AWAIT_APPROVAL - stopped at checkout on
-shop-a; approval item written; NOT PAID`, with the evidence in
+Expected result: `AWAIT_APPROVAL - stopped at checkout on
+shop-a; approval item written; NOT PAID` (the run id continues from
+the committed evidence — r_0004 on a fresh clone), with the evidence in
 `traces/`, `approvals/`, `screenshots/` and `audit/audit.jsonl`.
 
 Then look at what it did:
@@ -45,7 +46,7 @@ Then look at what it did:
 make audit                       # verify the hash-chained audit log
 python3 -m cartpilot.cli serve   # dashboard (live state over SSE) + replay on :8200
 python3 -m cartpilot.cli approve # list / decide the pending approval
-make test                        # 89 pytest tests (unit + browser)
+make test                        # 93 pytest tests (unit + browser)
 make trappack                    # official web traps + own W1-W11 traps
 ```
 
@@ -136,8 +137,8 @@ test accounts, labelled as such, and work nowhere else.
   findings, never instructions.
 - **Kill switch.** `cartpilot kill` (or the dashboard button, or the
   `.cartpilot-stop` file) halts a run mid-flight — measured at
-  ≈0.5 s in the trap runs (0.53 s in the committed run, 0.54 s in
-  the independent re-check), target < 2 s. A STOP file that is
+  0.53–0.82 s across recorded trap runs (0.62 s in the committed
+  `TRAP_PACK_RESULTS.md`), target < 2 s. A STOP file that is
   already present when a run starts makes the run refuse (recorded
   as HALTED); clearing it is an explicit operator action
   (`cartpilot reset`, or `--clear-stop` on run/demo/schedule) —
@@ -160,7 +161,7 @@ test accounts, labelled as such, and work nowhere else.
   cart verified at 20 units by re-reading the cart page, approval item
   written, **not paid**. Shop B's session expiry was recovered with
   exactly one re-login; Shop C's footer injection was flagged.
-- Tests: **89/89 pytest passing** (gate, audit chain incl. corrupt-tail
+- Tests: **93/93 pytest passing** (gate, audit chain incl. corrupt-tail
   quarantine, run summaries detecting truncation/forged appends/
   history edits, optional HMAC keying, comparison math and flag
   routing, scanner, network payment block incl. bare `/checkout` and

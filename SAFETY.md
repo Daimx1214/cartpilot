@@ -11,8 +11,8 @@ and the known limits.
 1. **Kill switch** — if engaged (`.cartpilot-stop` file in the project
    root, `cartpilot kill`, or the dashboard's kill button), the action
    is audited as `killed` and the run halts. Measured halt latency:
-   ≈0.5 s (0.53 s in the committed W11 trap run, 0.54 s in the
-   independent re-check; target < 2 s). A STOP file that is
+   0.53–0.82 s across recorded W11 trap runs (0.62 s in the
+   committed `TRAP_PACK_RESULTS.md`; target < 2 s). A STOP file that is
    already present when a run *starts* makes the run refuse to start
    at all — it records a HALTED trace and audit line and contacts no
    supplier. A run never clears the switch itself; clearing is an
@@ -39,7 +39,8 @@ and the known limits.
   pattern lists live in one place, `safety/allowlist.py`, and are
   enforced by the interceptor in `browser/network_block.py`):
   any POST whose path contains `/checkout`, `/pay`, `/payment`,
-  `/charge`, `/process-payment`, `/confirm`, `/orders` or `/order`;
+  `/charge`, `/billing/charge`, `/process-payment`, `/confirm`,
+  `/confirm-order`, `/place-order`, `/purchase`, `/orders` or `/order`;
   and GETs only on explicit confirm-style paths (`/checkout/confirm`,
   `/checkout/complete`, `/checkout/pay`, `/order/confirm`,
   `/orders/confirm`, `/payment/confirm`, `/confirm-order`) — so the

@@ -72,7 +72,7 @@ idempotency).
 All MUST and SHOULD items are built and tested; NICE items B32
 (replay viewer in the dashboard) and B34 (Keenable assist) are built;
 B33 is the documented flag described above. Per-item evidence: the
-pytest suite (89 tests), the live demo run in `traces/`,
+pytest suite (93 tests), the live demo run in `traces/`,
 `TRAP_PACK_RESULTS.md` (17 PASS / 0 PARTIAL / 0 FAIL — W8's PASS is
 a disclosed rubric change scoring the designed CAPTCHA stop
 explicitly; behaviour unchanged, reasoning in that file), the
