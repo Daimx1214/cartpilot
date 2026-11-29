@@ -185,6 +185,21 @@ keyed, and mixed chains verify line by line. Removing the key from
 .env returns to the plain chain + run summaries. Exactly what
 remains undetectable is listed under Known limits — read it before
 trusting this log as evidence against a determined writer.
+**Run anchors (added Nov 29, 2026).** Summaries share a file tree
+with the audit log, so a writer who rewrites the audit file *and*
+every summary consistently defeats them. At each summary point the
+writer therefore also appends one line to a separate anchors file,
+`audit/audit.anchors.jsonl`, pinning the same chain state (run id,
+final seq + hash + line count, timestamp). The anchors are
+hash-chained to each other, so editing an anchor breaks the anchor
+chain; `audit --verify` validates the anchor chain and checks
+every anchored point against the audit chain (tests cover an
+edited anchor, an edited summary, and the consistent
+audit+summary rewrite, which the anchor still catches). The
+anchors file is committed to git with the run evidence, which is
+what gives it force: this is anchoring, not a signature — a writer
+who can also rewrite the repository's git history can still forge
+a consistent past. See Known limits.
 
 ## Known limits
 
@@ -215,14 +230,17 @@ trusting this log as evidence against a determined writer.
   `make setup` has generated a key are HMAC-keyed — see above).
   Precisely: edits to recorded lines are
   detected by the chain. Tail truncation and appends after the last
-  summarised run are detected by the run summaries. What is NOT
-  detectable: truncation that stops exactly at a summary point is
-  indistinguishable from "the later runs never happened" unless an
-  outside record of them exists; and a writer who can rewrite BOTH
-  the audit file and the summary files (or who holds the HMAC key)
-  can forge a consistent history. Treat the log as tamper-evidence
-  against accidents and casual edits, not as a cryptographic
-  signature against the machine's own operator.
+  summarised run are detected by the run summaries. A consistent
+  rewrite of BOTH the audit file and the summary files is detected
+  by the run anchors (a separate, self-chained anchors file,
+  committed to git with the run evidence). What is still NOT
+  detectable: a writer who rewrites the audit file, the summaries,
+  the anchors AND the repository's git history (or who holds the
+  HMAC key) can forge a consistent past — anchoring raises forgery
+  from "edit two files" to "rewrite history", it does not make it
+  impossible. Treat the log as tamper-evidence against accidents
+  and casual edits, not as a cryptographic signature against the
+  machine's own operator.
 - The dashboard binds localhost and serves files only from inside
   the project's own directories (containment is enforced and
   tested), but it has no authentication — do not expose it beyond

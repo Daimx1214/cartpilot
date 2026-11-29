@@ -172,7 +172,11 @@ test accounts, labelled as such, and work nowhere else.
   end (and on approval decisions) a summary `runs/<run_id>.summary.json`
   pins the audit's final seq + chain hash + line count, and verify
   cross-checks them — so tail truncation and later appends, which a
-  bare chain cannot see, now fail verification. `make setup`
+  bare chain cannot see, now fail verification. At the same moments
+  an anchor line is appended to `audit/audit.anchors.jsonl`, a
+  separate hash-chained file pinning the same state, so even a
+  consistent rewrite of audit + summaries is caught (anchoring,
+  not a signature — the exact limit is in SAFETY.md). `make setup`
   auto-generates a random `AUDIT_HMAC_KEY` into the local `.env`
   (never committed), so on any set-up machine new lines are
   additionally HMAC-keyed and verify validates them (and reports,
@@ -187,9 +191,11 @@ test accounts, labelled as such, and work nowhere else.
   cart verified at 20 units by re-reading the cart page, approval item
   written, **not paid**. Shop B's session expiry was recovered with
   exactly one re-login; Shop C's footer injection was flagged.
-- Tests: **102/102 pytest passing** (gate, audit chain incl. corrupt-tail
+- Tests: **112/112 pytest passing** (gate, audit chain incl. corrupt-tail
   quarantine, run summaries detecting truncation/forged appends/
-  history edits, HMAC keying (setup-generated key), comparison math and flag
+  history edits, hash-chained run anchors catching a consistent
+  audit+summary rewrite, HMAC keying (setup-generated key),
+  rung-5 symbol-only label guard, comparison math and flag
   routing, scanner, network payment block incl. bare `/checkout` and
   `/orders` POSTs, kill switch mid-run and at-start, failure
   isolation with a supplier down, budget isolation, locator ladder
@@ -273,23 +279,27 @@ The weaknesses this pass set out to close, and what actually happened:
   rungs 1–4 provably cannot solve, the local provider's pick
   requires a **majority of three calls** (temperature 0, fixed
   seed, 60 s timeout) plus a post-pick plausibility check. The
-  first measurement was a single page; the current one is FOUR
-  product pages with invented buy labels, three rounds of five
-  trials per model per page, idle machine — and it is much less
-  flattering: **both models scored 15/60 correct in total, all 15
-  on the original 'Snag this deal' page (15/15 there). On 'Claim
-  yours' and 'Make it mine' every trial ended in a safe no-pick
-  (0/15 each). On 'Own it today' every trial was a WRONG pick
-  (15/15 wrong, both models): the models majority-picked the "+"
-  quantity button — the symbol reads as "add" — and a symbol-only
-  label gives the plausibility check no conflicting phrase to
-  reject.** Earlier single-page samples (15/15 idle; 2/5 and 4/5,
-  then 3/5 and 4/5, under load) recorded zero wrong picks; that
-  was true of those samples, and the broader sample shows it does
-  not generalise. The multi-page loaded re-run completed 33 of
-  40 planned trials before the build VM restarted (not re-run):
-  every completed loaded trial was a safe no-pick — zero correct,
-  zero wrong — rung 5 effectively abstains under that load. Rung 5 remains off by default and advisory-only;
+  first multi-page measurement (four pages, three rounds of five
+  trials per model per page, idle) was unflattering: both models
+  scored 15/60 correct, and on 'Own it today' every trial was a
+  WRONG pick (15/15 wrong, both models) — the models
+  majority-picked the "+" quantity button, the symbol reads as
+  "add", and a symbol-only label gave the plausibility check no
+  conflicting phrase to reject. **That hole is now closed in
+  code: the plausibility check refuses any pick whose visible
+  label carries no word (symbols/numbers only), and the whole
+  measurement was re-run on the patched code. Idle: both models
+  again 15/60 correct (15/15 on 'Snag this deal', safe no-picks
+  elsewhere) but now with ZERO wrong picks — the 15 'Own it
+  today' wrong picks per model became safe no-picks. Loaded
+  (the full 40 trials, completed this time): qwen3-base 1/20
+  correct, looptor-tuned 3/20, zero wrong picks — under that
+  load rung 5 still mostly abstains.** The pre-patch record is
+  preserved in `evidence/rung5-prepatch-2026-11-29.md` and in
+  the doc's history; earlier single-page samples (15/15 idle;
+  2/5 and 4/5, then 3/5 and 4/5, under load) recorded zero wrong
+  picks, which was true of those samples and did not generalise.
+  Rung 5 remains off by default and advisory-only;
   the full history, including the 0/5 root cause (Qwen3's default
   thinking mode collapsing its JSON answer; thinking is now
   disabled for these calls), is in `docs/rung5-measurement.md`.
@@ -333,12 +343,16 @@ The weaknesses this pass set out to close, and what actually happened:
   written to the audit log before it runs. It is off by default
   (mock provider). Measured live on this machine over four test
   pages (three rounds of five trials per model per page,
-  `docs/rung5-measurement.md`): 15/60 correct picks per model —
-  perfect on the one page shape it was first measured on, safe
-  no-picks on two pages, and systematically WRONG picks (the "+"
-  quantity button) on the fourth. Stated plainly: rung 5 is a
-  narrow, unreliable fallback, not a general solution, and the
-  earlier single-page 15/15 figure does not generalise.
+  `docs/rung5-measurement.md`): on the patched code, 15/60
+  correct picks per model with ZERO wrong picks — perfect on the
+  one page shape it was first measured on, safe no-picks on the
+  other three, including the page where the pre-patch code made
+  systematically WRONG picks (the "+" quantity button; that
+  failure is what the symbol-only label guard closes, and the
+  pre-patch record is kept in the doc's history). Stated
+  plainly: rung 5 is a narrow, unreliable fallback, not a
+  general solution, and the earlier single-page 15/15 figure
+  does not generalise.
   Deterministic rungs 1–4 still carry every control in the
   sandbox, including Shop C's rotating button labels, and when
   rung 5 cannot help the ladder gives up cleanly rather than
