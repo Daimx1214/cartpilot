@@ -51,6 +51,18 @@ _DANGEROUS_WORDS = ("delete", "remove", "pay now", "sign out",
                     "log out", "unsubscribe", "cancel order")
 
 
+def _label_has_word(text: str) -> bool:
+    """A label carries a word when it contains at least two letters.
+
+    Symbols and digits alone ("+", "-", "×", ">", "42", "+2")
+    name no action a shopper could read -
+    and a lone letter is an icon glyph, not a word. A mixed label
+    ("+ Add to cart") passes: the word is there, the symbol is
+    decoration. Unicode letters count, so non-Latin labels are
+    judged by the same rule."""
+    return sum(1 for ch in text if ch.isalpha()) >= 2
+
+
 def _pick_is_plausible(item: dict, kind: str, name: str) -> bool:
     """Post-pick validation: the agreed element must be the right
     KIND of control and must not be labelled as a different action.
@@ -59,9 +71,17 @@ def _pick_is_plausible(item: dict, kind: str, name: str) -> bool:
     exists for buttons whose label shares no words with the intent
     (a renamed buy button), so requiring overlap would reject exactly
     the picks rung 5 is for. What can be checked honestly: the tag
-    fits the requested kind, and the visible text does not name a
+    fits the requested kind, the visible text does not name a
     conflicting action (another ladder intent's phrase, or a
-    destructive word)."""
+    destructive word) - and the label carries at least one word at
+    all. That last rule (added after the multi-page measurement of
+    Nov 29, 2026) closes a measured hole: on a page whose quantity
+    stepper was labelled "+", both local models majority-picked the
+    "+" button for 'Add to cart' in 15/15 trials each, because the
+    symbol reads as "add" and a symbol-only label contains no
+    conflicting phrase for the checks below to reject. A pick whose
+    label is only symbols/numbers is now refused outright - the
+    ladder falls back to a safe no-pick."""
     from ..browser.locators import BUTTON_SYNONYMS
     kind_tags = {"button": {"button", "a", "input"},
                  "link": {"a", "button"},
@@ -77,6 +97,8 @@ def _pick_is_plausible(item: dict, kind: str, name: str) -> bool:
         return False
     if not text and not item.get("id") and not item.get("testid"):
         return False  # nothing code could re-locate or audit
+    if text and not _label_has_word(text):
+        return False  # symbol/number-only label: no word names an action
     intent = name.strip().lower()
     # Fast path: the label matches one of the intent's own known
     # phrases - it IS the intent, whatever else it also contains.

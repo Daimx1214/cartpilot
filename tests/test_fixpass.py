@@ -274,6 +274,71 @@ def test_rung5_rejects_conflicting_label(monkeypatch):
                                   "button", "Add to cart") is None
 
 
+def _item(text, **kw):
+    base = {"i": 0, "tag": "button", "text": text, "id": "",
+            "testid": "", "type": "button"}
+    base.update(kw)
+    return base
+
+
+def test_rung5_plausibility_rejects_symbol_only_labels():
+    """The measured hole (Nov 29, 2026 multi-page measurement): a
+    symbol-only label gives the plausibility check no conflicting
+    phrase to reject, so both models' majority pick of the "+"
+    quantity button stood in 15/15 trials each. A label with no
+    word in it must now be refused outright - for ANY symbol-only
+    label, not just the one that was measured."""
+    from cartpilot.extract.llm_fallback import _pick_is_plausible
+    for label in ("+", "-", "×", ">", ">>", "42", "+2", "- 1",
+                  "1,000", "✓", "x"):
+        assert not _pick_is_plausible(_item(label), "button",
+                                      "Add to cart"), label
+    # An id/testid does not rescue a symbol-only label: the visible
+    # label is what the model claimed names the action.
+    assert not _pick_is_plausible(_item("+", id="qty-plus"),
+                                  "button", "Add to cart")
+
+
+def test_rung5_plausibility_accepts_word_labels():
+    """The guard must not reject the picks rung 5 exists for:
+    word-carrying labels, including ones decorated with symbols
+    and ones sharing no words with the intent."""
+    from cartpilot.extract.llm_fallback import _label_has_word, \
+        _pick_is_plausible
+    assert _label_has_word("+ Add to cart")
+    assert _label_has_word("Snag this deal")
+    assert not _label_has_word("+")
+    assert not _label_has_word("42")
+    # A renamed buy button with a symbol prefix still passes.
+    assert _pick_is_plausible(_item("+ Snag it"), "button",
+                              "Add to cart")
+    assert _pick_is_plausible(_item("Add to Basket", id="buy"),
+                              "button", "Add to cart")
+    assert _pick_is_plausible(_item("Own it today"), "button",
+                              "Add to cart")
+
+
+def test_rung5_symbol_only_majority_pick_becomes_no_pick():
+    """End to end through find_selector: even a unanimous model
+    majority for the '+' stepper now ends in a safe no-pick, while
+    the same majority for a word-labelled button still stands."""
+    from cartpilot.extract.llm_fallback import OllamaProvider
+    inventory = [
+        {"i": 0, "tag": "button", "text": "+", "id": "",
+         "testid": "", "type": "button"},
+        {"i": 1, "tag": "button", "text": "Own it today", "id": "",
+         "testid": "", "type": "button"},
+    ]
+    provider = OllamaProvider()
+    provider._ask = lambda prompt: '{"index": 0}'  # the "+" stepper
+    assert provider.find_selector(_FakePage(inventory),
+                                  "button", "Add to cart") is None
+    provider._ask = lambda prompt: '{"index": 1}'  # the buy button
+    assert provider.find_selector(_FakePage(inventory), "button",
+                                  "Add to cart") == \
+        'button:has-text("Own it today")'
+
+
 def test_default_model_prefers_installed_base(monkeypatch):
     from cartpilot.extract import llm_fallback
     monkeypatch.delenv("OLLAMA_MODEL", raising=False)
