@@ -88,4 +88,11 @@ def decide_approval(approvals_dir: Path, run_id: str, decision: str,
                     verdict="allowed",
                     result=f"human decision recorded: {decision} "
                            "(decision only - no payment action exists)")
+        # The decision extends the chain outside any run; summarise
+        # it too, so the new tail is covered exactly like a run end.
+        try:
+            from ..safety.audit import write_run_summary
+            write_run_summary(audit.path, run_id)
+        except Exception as exc:  # the decision itself already stands
+            record["summary_error"] = str(exc)
     return record

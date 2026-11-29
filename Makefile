@@ -6,7 +6,13 @@ export PYTHONPATH := src:$(USER_SITE)
 
 setup:
 	$(PY) -m pip install --user --break-system-packages -q playwright flask pyyaml pydantic httpx pytest
-	@$(PY) -m playwright install chromium || echo ">> 'playwright install chromium' failed (download/network) - checking for a usable cached Chromium instead"
+	@$(PY) -c "from cartpilot.browser.session import chromium_status; raise SystemExit(0 if chromium_status()['path'] else 1)" \
+		&& echo ">> usable Chromium already present (expected, cached or system) - download skipped" \
+		|| for attempt in 1 2 3; do \
+			$(PY) -m playwright install chromium && break; \
+			echo ">> 'playwright install chromium' attempt $$attempt failed (download/network) - retrying"; \
+			sleep 2; \
+		done
 	$(PY) -c "from cartpilot.browser.session import require_usable_browser; require_usable_browser()"
 	@test -f .env || cp .env.example .env
 	@echo "setup done. Try: make demo"

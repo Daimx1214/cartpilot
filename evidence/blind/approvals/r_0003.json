@@ -1,0 +1,12 @@
+{
+  "run": "r_0003",
+  "job": "blind-drift-usb-c-cable-order",
+  "status": "pending",
+  "product": "USB-C cable 2m",
+  "quantity": 20,
+  "winner": "shop-a",
+  "landed_per_unit": 2.525,
+  "total": 50.5,
+  "cart_verified": true,
+  "note": "Stopped at checkout. NOT PAID. Approval records a decision only."
+}

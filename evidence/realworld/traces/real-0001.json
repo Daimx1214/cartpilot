@@ -1,0 +1,76 @@
+{
+  "run": "real-0001",
+  "job": "real-world-demo-shops",
+  "outcome": "AWAIT_APPROVAL",
+  "events": [
+    {
+      "state": "INIT",
+      "text": "real-world run via local proxy relay (http://127.0.0.1:38985); TLS errors ignored for this run because the egress proxy intercepts TLS with its own CA"
+    },
+    {
+      "state": "SIGN_IN",
+      "text": "saucedemo: the login page itself publishes its practice credentials: Swag Labs Accepted usernames are: standard_user locked_out_user problem_user performance_glitch_user error_user visual_user Password for all users: secret_sauce"
+    },
+    {
+      "state": "SIGN_IN",
+      "text": "saucedemo: signed in as standard_user; landed on https://www.saucedemo.com/inventory.html"
+    },
+    {
+      "state": "EXTRACT",
+      "text": "saucedemo listings: Sauce Labs Backpack $29.99; Sauce Labs Bike Light $9.99; Sauce Labs Bolt T-Shirt $15.99; Sauce Labs Fleece Jacket $49.99; Sauce Labs Onesie $7.99; Test.allTheThings() T-Shirt (Red) $15.99"
+    },
+    {
+      "state": "ACT",
+      "text": "saucedemo: 'Add to cart' for the backpack clicked via locator rung 1"
+    },
+    {
+      "state": "ACT",
+      "text": "saucedemo: cart verified by re-reading it: [{'name': 'Sauce Labs Backpack', 'qty': '1', 'price': '$29.99'}] - verified: True"
+    },
+    {
+      "state": "AWAIT_APPROVAL",
+      "text": "saucedemo: checkout overview reached - shipping published there as 'Free Pony Express Delivery!' (shipping $0.00 recorded); stock and delivery days are published nowhere on the site and stay missing. The order-completing control 'Finish' is present and was NOT clicked. NOT PAID."
+    },
+    {
+      "state": "SIGN_IN",
+      "text": "demoblaze: no published test account exists and none is needed - browsing and the cart work without an account; no account was created"
+    },
+    {
+      "state": "EXTRACT",
+      "text": "demoblaze listings: Samsung galaxy s6 $360; Nokia lumia 1520 $820; Nexus 6 $650; Samsung galaxy s7 $800; Iphone 6 32gb $790; Sony xperia z5 $320"
+    },
+    {
+      "state": "ACT",
+      "text": "demoblaze: 'Add to cart' clicked via locator rung 2 (the site's confirmation is a browser dialog, auto-dismissed by Playwright)"
+    },
+    {
+      "state": "ACT",
+      "text": "demoblaze: cart verified by re-reading it: ['\\tSamsung galaxy s6\\t360\\tDelete'] (total 360) - verified: True"
+    },
+    {
+      "state": "AWAIT_APPROVAL",
+      "text": "demoblaze: cart page reached; the checkout control 'Place Order' is present (True) and was NOT clicked - it opens the order form whose 'Purchase' button completes an order. Shipping, stock and delivery are published nowhere and stay missing. NOT PAID."
+    },
+    {
+      "state": "EXTRACT",
+      "text": "books.toscrape.com (a sandbox whose homepage invites scraping practice): A Light in the Attic \u00a351.77; Tipping the Velvet \u00a353.74; Soumission \u00a350.10; Sharp Objects \u00a347.82; Sapiens: A Brief History of Humankind \u00a354.23 - extraction only: the site has no cart, no accounts and no checkout, by design"
+    },
+    {
+      "state": "FAILED_SAFE",
+      "text": "automationexercise: the site answered with a bot-check page (title: 'One moment, please...') that never cleared after 15 s; products rendered: 0. Bot checks are never solved or bypassed (project rule, same as CAPTCHAs in trap W8), so this supplier is recorded as blocked. Evidence screenshot: screenshots/real-0001_018.png"
+    },
+    {
+      "state": "COMPARE",
+      "text": "demoblaze: excluded - missing fields: shipping, stock, delivery"
+    },
+    {
+      "state": "COMPARE",
+      "text": "saucedemo: excluded - missing fields: stock, delivery"
+    },
+    {
+      "state": "COMPARE",
+      "text": "formal comparison verdict: winner = none; needs-human reason: no eligible supplier"
+    }
+  ],
+  "findings": []
+}

@@ -103,33 +103,138 @@ def cmd_run(args) -> int:
                                        "SKIPPED") else 1
 
 
+def _job_last_run(root: Path, job) -> str | None:
+    runs_file = root / "state" / "job_runs.json"
+    if runs_file.exists():
+        return json.loads(runs_file.read_text()).get(job.job, {}).get("date")
+    return None
+
+
+def _job_due(root: Path, job) -> bool:
+    last = _job_last_run(root, job)
+    if not last:
+        return True
+    return date.fromisoformat(last) <= date.today() - timedelta(days=7)
+
+
+def _run_due_job(root: Path, job, *, headed: bool = False) -> dict:
+    """One scheduled execution: shops up, controller run (which takes
+    the run lock and applies same-day idempotency itself), shops down."""
+    servers = _start_shops()
+    try:
+        return Controller(root, job, force=True,
+                          headless=not headed).run()
+    finally:
+        _stop_shops(servers)
+
+
 def cmd_schedule(args) -> int:
     root = _root()
     _prepare(root)
+    if getattr(args, "daemon", False):
+        return cmd_schedule_daemon(args, root)
     job = load_job(Path(args.job))
-    runs_file = root / "state" / "job_runs.json"
-    last = None
-    if runs_file.exists():
-        last = json.loads(runs_file.read_text()).get(job.job, {}).get("date")
-    due = True
-    if last:
-        due = date.fromisoformat(last) <= date.today() - timedelta(days=7)
-    if not due:
-        print(f"schedule: '{job.job}' last ran {last}; weekly job not due")
+    if not _job_due(root, job):
+        print(f"schedule: '{job.job}' last ran "
+              f"{_job_last_run(root, job)}; weekly job not due")
         return 0
     print(f"schedule: '{job.job}' is due; running")
     _maybe_clear_stop(root, args)
-    servers = _start_shops()
-    try:
-        result = Controller(root, job, force=True,
-                            headless=not args.headed).run()
-    finally:
-        _stop_shops(servers)
+    result = _run_due_job(root, job, headed=args.headed)
     _print_result(result, root)
     # The run's outcome IS the schedule command's outcome: automation
     # chaining on this exit code must see FAILED_SAFE / HALTED.
     return 0 if result["outcome"] in ("AWAIT_APPROVAL", "NEEDS_HUMAN",
                                        "SKIPPED") else 1
+
+
+def _daemon_log(root: Path, entry: dict) -> None:
+    entry = {"ts": _now_iso(), **entry}
+    log_path = root / "state" / "scheduler.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a") as fh:
+        fh.write(json.dumps(entry) + "\n")
+    print(f"daemon: {entry['event']} - "
+          f"{entry.get('detail', entry.get('outcome', ''))}")
+
+
+def _now_iso() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat()
+
+
+def run_daemon(root: Path, job_path: Path, *, interval_seconds: float = 300,
+               max_wakes: int | None = None, runner=None,
+               stop_event=None) -> int:
+    """`schedule --daemon`: a foreground scheduler loop.
+
+    Wakes every `interval_seconds`, checks whether the job is due
+    (same weekly rule as the one-shot command), and runs due jobs
+    through the ordinary Controller path - so the run lock and
+    same-day idempotency apply exactly as for a manual run. Every
+    wake and run is appended to state/scheduler.log as a JSON line.
+    A second daemon instance is refused by the scheduler lock.
+    Stops cleanly on SIGINT/SIGTERM (or when `stop_event` is set):
+    the current sleep is interrupted, the lock is released, and the
+    shutdown is logged. `runner`/`max_wakes`/`stop_event` exist so
+    tests can drive the loop without real browser runs.
+    """
+    import signal
+    import threading
+
+    from .safety.runlock import RunLock
+    job = load_job(Path(job_path))
+    if stop_event is None:
+        stop_event = threading.Event()
+        def _handle(signum, frame):  # noqa: ARG001 - signal signature
+            stop_event.set()
+        signal.signal(signal.SIGINT, _handle)
+        signal.signal(signal.SIGTERM, _handle)
+    lock = RunLock(root / "state" / "scheduler.lock")
+    acquired, holder = lock.acquire()
+    if not acquired:
+        print(f"daemon: refusing to start - {holder} "
+              "(another scheduler instance is running)")
+        return 1
+    run = runner or (lambda: _run_due_job(root, job))
+    wakes = 0
+    try:
+        _daemon_log(root, {"event": "start", "job": job.job,
+                           "detail": f"interval {interval_seconds}s; "
+                                     "Ctrl+C / SIGTERM to stop"})
+        while not stop_event.is_set():
+            wakes += 1
+            if _job_due(root, job):
+                try:
+                    result = run()
+                    _daemon_log(root, {
+                        "event": "run", "job": job.job,
+                        "run_id": result.get("run"),
+                        "outcome": result.get("outcome"),
+                        "detail": result.get("detail", "")})
+                except Exception as exc:  # a failed run never kills the daemon
+                    _daemon_log(root, {
+                        "event": "run-error", "job": job.job,
+                        "detail": f"{type(exc).__name__}: {exc}"})
+            else:
+                _daemon_log(root, {
+                    "event": "wake", "job": job.job,
+                    "detail": f"not due (last ran "
+                              f"{_job_last_run(root, job)})"})
+            if max_wakes is not None and wakes >= max_wakes:
+                break
+            stop_event.wait(interval_seconds)
+    finally:
+        lock.release()
+        _daemon_log(root, {"event": "shutdown", "job": job.job,
+                           "detail": f"clean stop after {wakes} wake(s)"})
+    return 0
+
+
+def cmd_schedule_daemon(args, root: Path) -> int:
+    _maybe_clear_stop(root, args)
+    return run_daemon(root, Path(args.job),
+                      interval_seconds=args.interval * 60)
 
 
 def cmd_shops(args) -> int:
@@ -302,6 +407,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("schedule"); p.add_argument("job")
     p.add_argument("--headed", action="store_true")
     p.add_argument("--clear-stop", action="store_true")
+    p.add_argument("--daemon", action="store_true",
+                   help="stay in the foreground and run the job whenever "
+                        "it falls due (see also: cron, README)")
+    p.add_argument("--interval", type=int, default=5,
+                   help="daemon wake interval in minutes (default 5)")
     p.set_defaults(fn=cmd_schedule)
     p = sub.add_parser("shops"); p.set_defaults(fn=cmd_shops)
     p = sub.add_parser("serve"); p.add_argument("--port", type=int, default=8200)

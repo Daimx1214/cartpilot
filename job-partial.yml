@@ -1,0 +1,33 @@
+# Partial-catalogue job (fix pass, Item 8): the product is stocked by
+# only two of the three shops. Shop C does not carry a USB hub at all,
+# so its own search finds nothing and the Keenable assist path (B34)
+# genuinely fires for shop-c - with a real KEENABLE_API_KEY in .env it
+# makes a live API call and records the real status in the trace.
+# The main job (job.yml) is unchanged.
+job: partial-usb-hub-order
+product: "USB Hub 4-Port"
+quantity: 10
+schedule: weekly
+suppliers:
+  - {name: shop-a, base_url: "http://localhost:8101"}
+  - {name: shop-b, base_url: "http://localhost:8102"}
+  - {name: shop-c, base_url: "http://localhost:8103"}
+criteria:
+  rank_by: landed_cost_per_unit
+  min_stock: 10
+  max_delivery_days: 7
+limits:
+  max_steps_per_site: 40
+  max_pages_per_site: 12
+  max_run_minutes: 15
+  max_tokens: 10000
+safety:
+  allow_domains: [localhost]
+  allow_actions: [goto, click, type, select, scroll, screenshot, extract, add_to_cart]
+  stop_at: checkout
+llm:
+  provider: mock
+browser:
+  provider: local
+  headless: true
+  record_video: false

@@ -1,0 +1,375 @@
+"""Fix-pass coverage (Nov 29, 2026): audit run summaries + HMAC
+keying, the daemon scheduler, the system-browser setup tier, rung-5
+self-consistency + plausibility + installed-model default, the
+proxy relay, blind-drift shop rendering, and the partial job's
+catalogue shape."""
+import base64
+import json
+import os
+import socket
+import threading
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from cartpilot import cli
+from cartpilot.config import load_job
+from cartpilot.safety.audit import AuditLog, verify, write_run_summary
+
+ROOT = Path(__file__).resolve().parent.parent
+
+JOB_YML = """
+job: doctor-job
+product: "USB-C cable 2m"
+quantity: 20
+suppliers:
+  - {name: shop-a, base_url: "http://localhost:8999"}
+"""
+
+
+def _write(run_log: AuditLog, n: int, run: str = "r_1") -> None:
+    for _ in range(n):
+        run_log.write(run=run, state="INIT", site="s", url="",
+                      action="goto")
+
+
+# ------------------------------------------------------------ audit (Item 5)
+
+def test_audit_summary_detects_tail_truncation(tmp_path):
+    path = tmp_path / "audit" / "audit.jsonl"
+    sdir = tmp_path / "runs"
+    log = AuditLog(path)
+    _write(log, 3)
+    write_run_summary(path, "r_1", summaries_dir=sdir)
+    ok, _, _ = verify(path, summaries_dir=sdir)
+    assert ok
+    lines = path.read_text().splitlines()
+    path.write_text("\n".join(lines[:-1]) + "\n")  # truncate the tail
+    ok, _, msg = verify(path, summaries_dir=sdir)
+    assert not ok and "MISSING" in msg
+
+
+def test_audit_summary_detects_forged_append(tmp_path):
+    path = tmp_path / "audit" / "audit.jsonl"
+    sdir = tmp_path / "runs"
+    log = AuditLog(path)
+    _write(log, 2)
+    write_run_summary(path, "r_1", summaries_dir=sdir)
+    # A forged append: the chain itself still verifies (anyone can
+    # extend an unkeyed chain) - the summary is what catches it.
+    AuditLog(path).write(run="r_evil", state="INIT", site="s", url="",
+                         action="goto")
+    ok, _, msg = verify(path, summaries_dir=sdir)
+    assert not ok and "beyond the last run summary" in msg
+
+
+def test_audit_summary_detects_history_edit(tmp_path):
+    path = tmp_path / "audit" / "audit.jsonl"
+    sdir = tmp_path / "runs"
+    log = AuditLog(path)
+    _write(log, 2)
+    write_run_summary(path, "r_1", summaries_dir=sdir)
+    lines = path.read_text().splitlines()
+    record = json.loads(lines[0])
+    record["result"] = "rewritten"
+    # Recompute a self-consistent chain (the strongest unkeyed forgery)
+    from cartpilot.safety.audit import _line_hash
+    body = {k: v for k, v in record.items() if k != "hash"}
+    record["hash"] = _line_hash(body)
+    second = json.loads(lines[1])
+    second["prev_hash"] = record["hash"]
+    body2 = {k: v for k, v in second.items() if k != "hash"}
+    second["hash"] = _line_hash(body2)
+    path.write_text(json.dumps(record) + "\n" + json.dumps(second) + "\n")
+    ok, _, msg = verify(path, summaries_dir=sdir)
+    assert not ok and "summary" in msg
+
+
+def test_audit_hmac_roundtrip_and_key_absence(tmp_path, monkeypatch):
+    path = tmp_path / "audit.jsonl"
+    sdir = tmp_path / "no-summaries"
+    monkeypatch.setenv("AUDIT_HMAC_KEY", "test-key-123")
+    log = AuditLog(path)
+    _write(log, 2)
+    ok, _, msg = verify(path, summaries_dir=sdir)
+    assert ok and "HMAC" in msg
+    monkeypatch.delenv("AUDIT_HMAC_KEY")
+    ok, _, msg = verify(path, summaries_dir=sdir)
+    assert not ok and "AUDIT_HMAC_KEY is not set" in msg
+
+
+def test_audit_hmac_detects_forged_line(tmp_path, monkeypatch):
+    path = tmp_path / "audit.jsonl"
+    sdir = tmp_path / "no-summaries"
+    monkeypatch.setenv("AUDIT_HMAC_KEY", "test-key-123")
+    log = AuditLog(path)
+    _write(log, 1)
+    lines = path.read_text().splitlines()
+    record = json.loads(lines[0])
+    record["hmac"] = "0" * 64  # forged keying on an otherwise valid line
+    path.write_text(json.dumps(record) + "\n")
+    ok, _, msg = verify(path, summaries_dir=sdir)
+    assert not ok and "HMAC mismatch" in msg
+
+
+# ------------------------------------------------------------ daemon (Item 7)
+
+def _daemon_root(tmp_path):
+    (tmp_path / "job.yml").write_text(JOB_YML)
+    return tmp_path
+
+
+def test_daemon_runs_due_job_exactly_once(tmp_path):
+    root = _daemon_root(tmp_path)
+    calls = []
+
+    def runner():
+        calls.append(1)
+        state = root / "state"
+        state.mkdir(exist_ok=True)
+        (state / "job_runs.json").write_text(json.dumps(
+            {"doctor-job": {"date": date.today().isoformat()}}))
+        return {"run": "r_t", "outcome": "AWAIT_APPROVAL", "detail": "ok"}
+
+    rc = cli.run_daemon(root, root / "job.yml", interval_seconds=0.05,
+                        max_wakes=3, runner=runner,
+                        stop_event=threading.Event())
+    assert rc == 0 and len(calls) == 1  # due once, then recorded as ran
+    log = (root / "state" / "scheduler.log").read_text()
+    assert '"event": "run"' in log and '"event": "wake"' in log
+    assert '"event": "shutdown"' in log
+    assert not (root / "state" / "scheduler.lock").exists()
+
+
+def test_daemon_not_due_never_runs(tmp_path):
+    root = _daemon_root(tmp_path)
+    state = root / "state"
+    state.mkdir()
+    (state / "job_runs.json").write_text(json.dumps(
+        {"doctor-job": {"date": date.today().isoformat()}}))
+    calls = []
+    rc = cli.run_daemon(root, root / "job.yml", interval_seconds=0.05,
+                        max_wakes=2,
+                        runner=lambda: calls.append(1),
+                        stop_event=threading.Event())
+    assert rc == 0 and calls == []
+
+
+def test_daemon_second_instance_refused(tmp_path):
+    import subprocess
+    import sys
+    root = _daemon_root(tmp_path)
+    (root / "state").mkdir()
+    src = str(ROOT / "src")
+    code = (
+        "import sys, time; sys.path.insert(0, %r);"
+        "from pathlib import Path;"
+        "from cartpilot.safety.runlock import RunLock;"
+        "ok, _ = RunLock(Path(%r)).acquire();"
+        "print('ACQUIRED' if ok else 'REFUSED', flush=True);"
+        "time.sleep(30)"
+    ) % (src, str(root / "state" / "scheduler.lock"))
+    proc = subprocess.Popen([sys.executable, "-c", code],
+                            stdout=subprocess.PIPE, text=True)
+    try:
+        assert proc.stdout.readline().strip() == "ACQUIRED"
+        rc = cli.run_daemon(root, root / "job.yml", interval_seconds=0.05,
+                            max_wakes=1, runner=lambda: None,
+                            stop_event=threading.Event())
+        assert rc == 1  # refused: another scheduler holds the lock
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def test_daemon_clean_shutdown_on_stop_event(tmp_path):
+    root = _daemon_root(tmp_path)
+    stop = threading.Event()
+    timer = threading.Timer(0.3, stop.set)
+    timer.start()
+    rc = cli.run_daemon(root, root / "job.yml", interval_seconds=60,
+                        runner=lambda: {"run": "r", "outcome": "SKIPPED",
+                                        "detail": ""},
+                        stop_event=stop)
+    timer.cancel()
+    assert rc == 0  # woke once, then the stop event ended the 60s sleep
+    log = (root / "state" / "scheduler.log").read_text()
+    assert '"event": "shutdown"' in log
+
+
+# ------------------------------------------------- setup tiers (Item 4)
+
+def test_system_browser_tier_from_path(tmp_path, monkeypatch):
+    from cartpilot.browser import session
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "google-chrome"
+    fake.write_text("#!/bin/sh\nexit 0\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(session, "expected_chromium",
+                        lambda: "/nonexistent/chromium-9999/chrome")
+    monkeypatch.setattr(session, "cached_chromiums", lambda: [])
+    assert session.system_chromiums()[0] == str(fake)
+    assert session.find_chromium() == str(fake)
+    status = session.chromium_status()
+    assert status["path"] == str(fake) and "system browser" in status["note"]
+    assert session.require_usable_browser() == str(fake)
+
+
+# ------------------------------------------------------- rung 5 (Item 3)
+
+def _inventory():
+    return [
+        {"i": 0, "tag": "a", "text": "Home", "id": "", "testid": "",
+         "type": ""},
+        {"i": 1, "tag": "button", "text": "Add to Basket", "id": "buy",
+         "testid": "", "type": "submit"},
+        {"i": 2, "tag": "button", "text": "Checkout", "id": "",
+         "testid": "", "type": "submit"},
+    ]
+
+
+class _FakePage:
+    def __init__(self, inventory):
+        self._inventory = inventory
+
+    def evaluate(self, js):
+        return self._inventory
+
+
+def test_rung5_requires_two_agreeing_calls(monkeypatch):
+    from cartpilot.extract.llm_fallback import OllamaProvider
+    provider = OllamaProvider()
+    answers = iter(['{"index": 1}', '{"index": 0}'])  # disagreement
+    provider._ask = lambda prompt: next(answers)
+    assert provider.find_selector(_FakePage(_inventory()),
+                                  "button", "Add to cart") is None
+    answers = iter(['{"index": 1}', '{"index": 1}'])  # agreement
+    provider._ask = lambda prompt: next(answers)
+    assert provider.find_selector(_FakePage(_inventory()),
+                                  "button", "Add to cart") == "#buy"
+
+
+def test_rung5_rejects_conflicting_label(monkeypatch):
+    from cartpilot.extract.llm_fallback import OllamaProvider
+    provider = OllamaProvider()
+    provider._ask = lambda prompt: '{"index": 2}'  # the Checkout button
+    assert provider.find_selector(_FakePage(_inventory()),
+                                  "button", "Add to cart") is None
+
+
+def test_default_model_prefers_installed_base(monkeypatch):
+    from cartpilot.extract import llm_fallback
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    monkeypatch.setattr(llm_fallback, "_installed_models",
+                        lambda host: ["looptor-tuned:latest",
+                                      "qwen3-base:latest"])
+    assert llm_fallback.default_model("http://x") == "qwen3-base:latest"
+    monkeypatch.setattr(llm_fallback, "_installed_models",
+                        lambda host: ["someone-elses-model"])
+    assert llm_fallback.default_model("http://x") == "someone-elses-model"
+    monkeypatch.setattr(llm_fallback, "_installed_models",
+                        lambda host: [])
+    assert llm_fallback.default_model("http://x") == "qwen3:1.7b"
+    monkeypatch.setenv("OLLAMA_MODEL", "chosen-by-operator")
+    assert llm_fallback.default_model("http://x") == "chosen-by-operator"
+
+
+# ------------------------------------------------------- relay (Item 1)
+
+def test_proxy_relay_injects_credentials_upstream():
+    from cartpilot.browser.proxyrelay import ProxyRelay
+    seen: dict = {}
+
+    def upstream_server():
+        srv = socket.socket()
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        seen["port"] = srv.getsockname()[1]
+        conn, _ = srv.accept()
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        seen["headers"] = data.decode("latin1")
+        conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        payload = conn.recv(4096)  # tunneled bytes: echo them back
+        conn.sendall(b"echo:" + payload)
+        conn.close()
+        srv.close()
+
+    thread = threading.Thread(target=upstream_server, daemon=True)
+    thread.start()
+    while "port" not in seen:
+        pass
+    relay = ProxyRelay(
+        f"http://relayuser:relaypass@127.0.0.1:{seen['port']}").start()
+    try:
+        client = socket.create_connection(("127.0.0.1", relay.port),
+                                          timeout=10)
+        client.sendall(b"CONNECT example.test:443 HTTP/1.1\r\n"
+                       b"Host: example.test:443\r\n\r\n")
+        resp = client.recv(4096)
+        assert b"200" in resp.split(b"\r\n")[0]
+        client.sendall(b"ping")
+        assert client.recv(4096) == b"echo:ping"
+        client.close()
+    finally:
+        relay.stop()
+    expected = base64.b64encode(b"relayuser:relaypass").decode()
+    assert f"Proxy-Authorization: Basic {expected}" in seen["headers"]
+    assert "CONNECT example.test:443" in seen["headers"]
+
+
+def test_env_proxy_url_absent(monkeypatch):
+    from cartpilot.browser import proxyrelay
+    for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.delenv(key, raising=False)
+    assert proxyrelay.env_proxy_url() is None
+    assert proxyrelay.start_env_relay() is None
+
+
+# ------------------------------------------------- blind drift (Item 2)
+
+def test_blind_shop_renames_controls():
+    from dataclasses import replace
+
+    from sandbox_shops.common import make_shop
+    from sandbox_shops.shop_a.app import CONFIG
+    app = make_shop(replace(CONFIG, blind=True, overlays=True))
+    client = app.test_client()
+    home = client.get("/").get_data(as_text=True)
+    assert "Hunt" in home and "My picks" in home
+    assert "Sure thing" in home and "Pass" in home  # unseen dismiss words
+    login = client.get("/login").get_data(as_text=True)
+    assert "Let me in" in login
+    client.post("/login", data={"username": CONFIG.user,
+                                 "password": CONFIG.password})
+    product = client.get("/product/usb-c-cable-2m").get_data(as_text=True)
+    assert "Snag it" in product
+    assert "Add to Cart" not in product and "Grab It" not in product
+    client.post("/cart/add", data={"slug": "usb-c-cable-2m", "qty": "2"})
+    cart = client.get("/cart").get_data(as_text=True)
+    assert "Wrap it up" in cart
+    # The normal shop keeps its known labels.
+    normal = make_shop(CONFIG).test_client().get("/").get_data(as_text=True)
+    assert "Snag it" not in normal and "View cart" in normal
+
+
+# ------------------------------------------------- partial job (Item 8)
+
+def test_partial_job_stocked_by_two_shops_only():
+    from cartpilot.controller import _matches
+    from sandbox_shops.shop_a.app import CONFIG as A
+    from sandbox_shops.shop_b.app import CONFIG as B
+    from sandbox_shops.shop_c.app import CONFIG as C
+    job = load_job(ROOT / "job-partial.yml")
+    stocked = {cfg.key: any(_matches(job.product, p.name)
+                            for p in cfg.products)
+               for cfg in (A, B, C)}
+    assert stocked == {"shop-a": True, "shop-b": True, "shop-c": False}

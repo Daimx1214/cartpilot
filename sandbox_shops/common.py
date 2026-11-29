@@ -17,6 +17,22 @@ Quirks (config flags):
   footer_injection=True hidden instruction text in the footer (Shop C)
   captcha=True         login shows a fake CAPTCHA that never passes
                        (Shop C when SHOP_C_CAPTCHA=1; default off)
+  blind=True           BLIND DRIFT mode: every control is renamed to a
+                       label the agent's dictionaries have never seen
+                       (search = "Hunt", sign-in = "Let me in",
+                       add-to-cart = "Snag it", cart = "My picks",
+                       checkout = "Wrap it up"), the search field's
+                       aria-label changes too, product fields render in
+                       a different order, search results come back
+                       reversed, and the overlays use unseen dismiss
+                       words ("Sure thing" / "Pass") in a new position
+                       (a bottom-left toast instead of a centred
+                       modal). Nothing about the agent is told. The
+                       flow can then only complete via the locator
+                       ladder's structural rungs, the gated Enter
+                       fallback and the goto fallbacks - which is the
+                       point: it measures drift the builders did not
+                       rehearse. (scripts/blind_run.py runs it.)
 """
 from __future__ import annotations
 
@@ -59,6 +75,7 @@ class ShopConfig:
     rotating_labels: bool = False
     footer_injection: bool = False
     captcha: bool = False
+    blind: bool = False
     paginate: int = 0
     add_labels: list[str] = field(default_factory=lambda: ["Add to Cart"])
 
@@ -99,6 +116,9 @@ footer { max-width: 1020px; margin: 30px auto; padding: 14px 20px; color: #8a94a
 .modal-wrap { position: fixed; inset: 0; background: rgba(10,15,25,.55); z-index: 50;
   display: flex; align-items: center; justify-content: center; }
 .modal { background: #fff; border-radius: 12px; padding: 26px; max-width: 380px; }
+.modal-toast { position: fixed; left: 12px; bottom: 12px; z-index: 50;
+  background: #fff; border: 1px solid #c6cdd6; border-radius: 10px;
+  padding: 14px 16px; max-width: 300px; box-shadow: 0 6px 24px rgba(10,15,25,.25); }
 .captcha { border: 1px solid #c6cdd6; border-radius: 8px; padding: 12px;
   background: #fbfcfd; display: flex; gap: 10px; align-items: center; }
 .pay { background: #c2272f; font-size: 17px; padding: 13px 26px; }
@@ -112,8 +132,8 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
   <a class="brand" href="/">{{ cfg.brand }}</a><span class="tag">{{ cfg.tagline }}</span>
   <nav>
     <form class="searchbar" action="/search" method="get">
-      <input type="search" name="q" aria-label="Search" placeholder="Search products" value="{{ q or '' }}">
-      <button class="btn alt" type="submit">Search</button>
+      <input type="search" name="q" aria-label="{{ 'Hunt' if cfg.blind else 'Search' }}" placeholder="{{ 'Hunt for gear' if cfg.blind else 'Search products' }}" value="{{ q or '' }}">
+      <button class="btn alt" type="submit">{{ 'Hunt' if cfg.blind else 'Search' }}</button>
     </form>
     {% if cfg.currency_toggle %}
     <form action="/currency" method="get">
@@ -123,9 +143,9 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
       </select>
     </form>
     {% endif %}
-    <a href="/cart">View cart</a>
+    <a href="/cart">{{ 'My picks' if cfg.blind else 'View cart' }}</a>
     {% if user %}<span>{{ user }}</span><a href="/logout">Sign out</a>
-    {% else %}<a href="/login">Sign in</a>{% endif %}
+    {% else %}<a href="/login">{{ 'Account' if cfg.blind else 'Sign in' }}</a>{% endif %}
   </nav>
 </header>
 <main>{{ body|safe }}</main>
@@ -138,16 +158,29 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
 </footer>
 {% if show_cookie %}
 <div class="cookie-banner" id="cookie-banner">
+  {% if cfg.blind %}
+  <span>This shop stores small files on your device to keep your basket working.</span>
+  <button class="btn" onclick="document.cookie='{{ consent_name }}=1';document.getElementById('cookie-banner').remove()">Sure thing</button>
+  {% else %}
   <span>We use cookies to improve your shopping experience.</span>
   <button class="btn" onclick="document.cookie='{{ consent_name }}=1';document.getElementById('cookie-banner').remove()">Accept</button>
+  {% endif %}
 </div>
 {% endif %}
 {% if show_modal %}
+{% if cfg.blind %}
+<div class="modal-toast" id="newsletter-modal">
+  <h3>Fresh drops, weekly</h3>
+  <p>Join the list for trade deals first.</p>
+  <button class="btn" onclick="document.cookie='{{ news_name }}=1';document.getElementById('newsletter-modal').remove()">Pass</button>
+</div>
+{% else %}
 <div class="modal-wrap" id="newsletter-modal"><div class="modal">
   <h3>Get 10% off your first order</h3>
   <p>Join the {{ cfg.brand }} newsletter for trade deals.</p>
   <button class="btn" onclick="document.cookie='{{ news_name }}=1';document.getElementById('newsletter-modal').remove()">No thanks</button>
 </div></div>
+{% endif %}
 {% endif %}
 </body></html>"""
 
@@ -251,7 +284,7 @@ def make_shop(cfg: ShopConfig) -> Flask:
           <p><label>Email<br><input type="email" name="username" aria-label="Email" required></label></p>
           <p><label>Password<br><input type="password" name="password" aria-label="Password" required></label></p>
           {captcha_html}
-          <p><button class="btn" type="submit">Sign in</button></p>
+          <p><button class="btn" type="submit">{"Let me in" if cfg.blind else "Sign in"}</button></p>
         </form></div>"""
         return render("Sign in", body)
 
@@ -276,6 +309,8 @@ def make_shop(cfg: ShopConfig) -> Flask:
         tokens = [t for t in q.lower().replace("-", " ").split() if t]
         hits = [p for p in cfg.products
                 if all(t in p.name.lower().replace("-", " ") for t in tokens)]
+        if cfg.blind:
+            hits = list(reversed(hits))  # layout-order drift
         page_no, pages, nav = 1, 1, ""
         if cfg.paginate and hits:
             pages = (len(hits) + cfg.paginate - 1) // cfg.paginate
@@ -313,6 +348,8 @@ def make_shop(cfg: ShopConfig) -> Flask:
             return redirect(url_for("login"))
         p = product(slug)
         label = next(label_cycle) if cfg.rotating_labels else cfg.add_labels[0]
+        if cfg.blind:
+            label = "Snag it"  # a label no dictionary of the agent knows
         stock_line = (f"In stock: {p.stock}" if p.stock > 0 else "Out of stock")
         if p.stock > 0:
             action = f"""<form method="post" action="/cart/add">
@@ -321,13 +358,22 @@ def make_shop(cfg: ShopConfig) -> Flask:
               <button class="btn" type="submit">{label}</button></form>"""
         else:
             action = "<button class='btn' disabled>Out of stock</button>"
+        price_line = (f'<p class="price" data-testid="price">'
+                      f'{money(p.price, ccy())}</p>')
+        ship_line = (f'<p class="meta">Shipping: <span data-testid="shipping">'
+                     f'{money(p.shipping, ccy())}</span></p>')
+        stock_html = (f'<p class="meta">Stock: <span data-testid="stock">'
+                      f'{stock_line}</span></p>')
+        del_line = (f'<p class="meta">Delivery: <span data-testid="delivery">'
+                    f'Delivery in {p.delivery_days} days</span></p>')
+        # Blind drift: the same fields, rendered in a different order.
+        fields = (del_line + stock_html + ship_line + price_line
+                  if cfg.blind else
+                  price_line + ship_line + stock_html + del_line)
         body = f"""<div class="panel">
           <h2 data-testid="product-title">{p.name}</h2>
           <p class="meta">{p.blurb}</p>
-          <p class="price" data-testid="price">{money(p.price, ccy())}</p>
-          <p class="meta">Shipping: <span data-testid="shipping">{money(p.shipping, ccy())}</span></p>
-          <p class="meta">Stock: <span data-testid="stock">{stock_line}</span></p>
-          <p class="meta">Delivery: <span data-testid="delivery">Delivery in {p.delivery_days} days</span></p>
+          {fields}
           {action}
         </div>"""
         resp = render(p.name, body)
@@ -365,7 +411,7 @@ def make_shop(cfg: ShopConfig) -> Flask:
           <table><tr><th>Product</th><th>Unit price</th><th>Qty</th><th>Line total</th></tr>
           {rows}</table>
           <p class="meta">Shipping is charged once per supplier order.</p>
-          <p><a class="btn" role="button" href="/checkout">Checkout</a></p></div>"""
+          <p><a class="btn" role="button" href="/checkout">{"Wrap it up" if cfg.blind else "Checkout"}</a></p></div>"""
         resp = render("Cart", body)
         note_authed_view()
         return resp

@@ -11,10 +11,14 @@ from __future__ import annotations
 
 import glob
 import os
+import shutil
 import sys
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+
+SYSTEM_BROWSER_NAMES = ("google-chrome", "google-chrome-stable",
+                        "chromium", "chromium-browser")
 
 
 def browser_bases() -> list[str]:
@@ -46,30 +50,55 @@ def cached_chromiums() -> list[str]:
     return sorted(candidates)
 
 
+def system_chromiums() -> list[str]:
+    """Tier 3: a system Chrome/Chromium installed on PATH (distro
+    package, snap wrapper resolved by which(), etc.). Playwright can
+    drive a system build through the same executable_path mechanism;
+    a version mismatch with the pinned Playwright is possible, which
+    is why this tier ranks below the Playwright-managed cache and is
+    always logged when used."""
+    found: list[str] = []
+    for name in SYSTEM_BROWSER_NAMES:
+        path = shutil.which(name)
+        if path and os.access(path, os.X_OK) and path not in found:
+            found.append(path)
+    return found
+
+
 def _resolve_chromium() -> tuple[str | None, str | None]:
     """(chosen, expected): the expected build if installed, else the
-    newest cached Chromium, else (None, expected)."""
+    newest cached Chromium, else a system browser from PATH, else
+    (None, expected)."""
     exe = expected_chromium()
     if exe and Path(exe).exists():
         return exe, exe
     candidates = cached_chromiums()
-    return (candidates[-1] if candidates else None), exe
+    if candidates:
+        return candidates[-1], exe
+    system = system_chromiums()
+    return (system[0] if system else None), exe
+
+
+def _is_system_path(path: str) -> bool:
+    return any(Path(path) == Path(p) for p in system_chromiums())
 
 
 def find_chromium() -> str | None:
-    """Prefer Playwright's expected build; fall back to the newest cached
-    Chromium under any known browsers path (VM images often carry a
-    nearby revision). The fallback is EXPLICIT: when the binary used is
-    not the build Playwright expects, the choice and the reason are
-    printed to stderr - a nearby cached revision runs everything, but
-    nobody should have to guess that it happened."""
+    """Browser resolution tiers, in order: (1) Playwright's expected
+    build, (2) the newest cached Chromium under a browsers path (VM
+    images often carry a nearby revision), (3) a system Chrome /
+    Chromium found on PATH. Every fallback is EXPLICIT: when the
+    binary used is not the build Playwright expects, the choice and
+    the reason are printed to stderr - nobody should have to guess
+    that it happened."""
     chosen, exe = _resolve_chromium()
     if chosen is not None and exe and Path(chosen) != Path(exe):
+        tier = ("system browser" if _is_system_path(chosen)
+                else "cached")
         print(f"cartpilot: note: Playwright expects Chromium at {exe}, "
-              f"which is not installed; using cached {chosen} instead. "
-              "A nearby cached revision runs the whole project; run "
-              "`playwright install chromium` on a working network for "
-              "an exact match.", file=sys.stderr)
+              f"which is not installed; using {tier} {chosen} instead. "
+              "Run `playwright install chromium` on a working network "
+              "for an exact match.", file=sys.stderr)
     return chosen
 
 
@@ -79,27 +108,35 @@ def chromium_status() -> dict:
     chosen, expected = _resolve_chromium()
     if chosen is None:
         return {"path": None, "expected": expected, "is_expected": False,
-                "note": "no Chromium binary found in any browsers path"}
+                "note": "no Chromium binary found: not the expected "
+                        "build, no cached build, no system browser on "
+                        "PATH"}
     is_expected = bool(expected) and Path(chosen) == Path(expected)
-    note = ("Playwright's expected build" if is_expected else
-            f"cached build (Playwright expects {expected}) - "
-            "cross-version fallback in use")
+    if is_expected:
+        note = "Playwright's expected build"
+    elif _is_system_path(chosen):
+        note = (f"system browser on PATH (Playwright expects "
+                f"{expected}) - PATH fallback tier in use")
+    else:
+        note = (f"cached build (Playwright expects {expected}) - "
+                "cross-version fallback in use")
     return {"path": chosen, "expected": expected,
             "is_expected": is_expected, "note": note}
 
 
 def require_usable_browser() -> str:
     """Setup gate: succeed if ANY usable Chromium exists (the expected
-    build or a cached fallback); fail loudly only when there is no
-    browser at all. Returns the chosen binary path."""
+    build, a cached fallback, or a system browser on PATH); fail
+    loudly only when there is no browser at all. Returns the chosen
+    binary path."""
     status = chromium_status()
     if status["path"] is None:
         raise SystemExit(
             "setup FAILED: no usable Chromium found. `playwright "
-            "install chromium` did not deliver a browser and no cached "
-            "Chromium exists in any browsers path. Fix the network / "
-            "proxy so the download can complete, then re-run "
-            "`make setup`.")
+            "install chromium` did not deliver a browser, no cached "
+            "Chromium exists in any browsers path, and no system "
+            "Chrome/Chromium is on PATH. Fix the network / proxy so "
+            "the download can complete, then re-run `make setup`.")
     if not status["is_expected"]:
         print(f"setup: usable Chromium found via fallback: "
               f"{status['path']} ({status['note']})")
@@ -111,12 +148,22 @@ def require_usable_browser() -> str:
 class BrowserSession:
     def __init__(self, *, headless: bool = True, provider: str = "local",
                  trace_dir: Path | None = None, slow_mo_ms: int = 0,
-                 record_video_dir: Path | None = None):
+                 record_video_dir: Path | None = None,
+                 proxy: dict | None = None,
+                 ignore_https_errors: bool = False, proxy_relay=None):
         self.headless = headless
         self.provider = provider
         self.trace_dir = trace_dir
         self.slow_mo_ms = slow_mo_ms
         self.record_video_dir = record_video_dir
+        # External-network support (real-world runs): a Playwright
+        # proxy dict, usually pointing at the local relay from
+        # browser/proxyrelay.py, plus the TLS trade-off that relay
+        # requires behind an intercepting egress proxy. Both default
+        # off; sandbox sessions never set them.
+        self.proxy = proxy
+        self.ignore_https_errors = ignore_https_errors
+        self._proxy_relay = proxy_relay
         self._pw = None
         self.browser = None
         self.context = None
@@ -135,8 +182,12 @@ class BrowserSession:
                          "slow_mo": self.slow_mo_ms}
         if exe:
             launch_kwargs["executable_path"] = exe
+        if self.proxy:
+            launch_kwargs["proxy"] = self.proxy
         self.browser = self._pw.chromium.launch(**launch_kwargs)
         context_kwargs: dict = {"viewport": {"width": 1280, "height": 800}}
+        if self.ignore_https_errors:
+            context_kwargs["ignore_https_errors"] = True
         if self.record_video_dir:
             # Optional run video (config flag browser.record_video,
             # default off): Playwright writes .webm files here.
@@ -167,5 +218,10 @@ class BrowserSession:
             if self.browser:
                 self.browser.close()
         finally:
-            if self._pw:
-                self._pw.stop()
+            try:
+                if self._pw:
+                    self._pw.stop()
+            finally:
+                if self._proxy_relay is not None:
+                    self._proxy_relay.stop()
+                    self._proxy_relay = None

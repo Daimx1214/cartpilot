@@ -63,10 +63,26 @@ def find(page, kind: str, name: str, *, css_fallback: str | None = None,
     except Exception:
         pass
 
-    # Rung 2 - visible text synonyms
+    # Rung 2 - visible text synonyms. For buttons and links the text
+    # search is scoped to elements of that kind: an unscoped search
+    # happily matches a heading or a navigation link that merely
+    # CONTAINS the words (blind-drift mode proved it: a renamed
+    # "Let me in" submit button lost to the page's own "Sign in"
+    # heading/link text, and the click went nowhere).
+    # Anchors styled as buttons (class contains "btn", the
+    # Bootstrap convention) count as buttons: real shops build buy
+    # controls that way (DemoBlaze's Add-to-cart is an <a class=
+    # "btn btn-success">), while plain navigation anchors and
+    # headings stay out of scope.
+    scope = {"button": "button, input[type='submit'], "
+                       "input[type='button'], [role='button'], "
+                       "a[class*='btn']",
+             "link": "a, [role='link']"}.get(kind)
     for synonym in BUTTON_SYNONYMS.get(key, [key]):
         try:
-            loc = page.get_by_text(synonym, exact=False)
+            loc = (page.locator(scope).get_by_text(synonym, exact=False)
+                   if scope else
+                   page.get_by_text(synonym, exact=False))
             if _visible(loc):
                 return Found(loc.first, 2)
         except Exception:

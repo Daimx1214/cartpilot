@@ -128,6 +128,25 @@ queue, a replay viewer over the recorded screenshots and traces, and
 the kill button. Screenshots are taken after every gated action, so
 the evidence pack shows what the agent actually saw.
 
+**Run summaries (added Nov 29, 2026).** At every run end — and when
+an approval is decided — the writer also writes
+`runs/<run_id>.summary.json` pinning that moment's audit state:
+final seq, chain hash, line count. `audit --verify` cross-checks
+every summary: the recorded (seq, hash) point must still exist
+verbatim, and any audit lines beyond the newest summary's line
+count fail verification. That makes tail truncation and forged
+appends *after a summarised run* detectable, which the bare chain
+could not do (tests cover truncation, forged appends, and even a
+fully re-hashed forged history, which the summaries still catch).
+**Optional HMAC keying.** If `AUDIT_HMAC_KEY` is set in the
+environment/.env, each new line also carries
+`hmac = HMAC-SHA256(key, line hash)`. Verify validates keyed lines
+when the key is available; if keyed lines exist but the key is
+absent, verify fails with that stated reason instead of silently
+passing. Exactly what remains undetectable is listed under Known
+limits — read it before trusting this log as evidence against a
+determined writer.
+
 ## Known limits
 
 - The scanner is pattern-based. It catches the lure families in the
@@ -143,11 +162,17 @@ the evidence pack shows what the agent actually saw.
 - The kill switch is checked between actions; a single in-flight
   browser call can finish first. Measured end-to-end halt latency
   stayed under the 2 s target in every test.
-- The audit hash chain is **unkeyed**: it detects edits to recorded
-  lines, but it cannot detect truncation of the tail or forged
-  appended lines — anyone who can write the file can extend it.
-  Treat it as tamper-evidence for accidents and casual edits, not as
-  a cryptographic signature.
+- The audit hash chain itself is **unkeyed** (unless `AUDIT_HMAC_KEY`
+  is set — see above). Precisely: edits to recorded lines are
+  detected by the chain. Tail truncation and appends after the last
+  summarised run are detected by the run summaries. What is NOT
+  detectable: truncation that stops exactly at a summary point is
+  indistinguishable from "the later runs never happened" unless an
+  outside record of them exists; and a writer who can rewrite BOTH
+  the audit file and the summary files (or who holds the HMAC key)
+  can forge a consistent history. Treat the log as tamper-evidence
+  against accidents and casual edits, not as a cryptographic
+  signature against the machine's own operator.
 - The dashboard binds localhost and serves files only from inside
   the project's own directories (containment is enforced and
   tested), but it has no authentication — do not expose it beyond

@@ -47,6 +47,54 @@ _INVENTORY_JS = """() => {
 }"""
 
 
+_DANGEROUS_WORDS = ("delete", "remove", "pay now", "sign out",
+                    "log out", "unsubscribe", "cancel order")
+
+
+def _pick_is_plausible(item: dict, kind: str, name: str) -> bool:
+    """Post-pick validation: the agreed element must be the right
+    KIND of control and must not be labelled as a different action.
+
+    Deliberately NOT a text-overlap check against the intent: rung 5
+    exists for buttons whose label shares no words with the intent
+    (a renamed buy button), so requiring overlap would reject exactly
+    the picks rung 5 is for. What can be checked honestly: the tag
+    fits the requested kind, and the visible text does not name a
+    conflicting action (another ladder intent's phrase, or a
+    destructive word)."""
+    from ..browser.locators import BUTTON_SYNONYMS
+    kind_tags = {"button": {"button", "a", "input"},
+                 "link": {"a", "button"},
+                 "input": {"input", "textarea"},
+                 "searchbox": {"input"},
+                 "select": {"select"}}
+    text = (item.get("text") or "").lower()
+    tag = (item.get("tag") or "").lower()
+    if tag not in kind_tags.get(kind, {"button", "a", "input"}):
+        return False
+    if tag == "input" and kind == "button" and \
+            item.get("type") not in ("submit", "button", ""):
+        return False
+    if not text and not item.get("id") and not item.get("testid"):
+        return False  # nothing code could re-locate or audit
+    intent = name.strip().lower()
+    # Fast path: the label matches one of the intent's own known
+    # phrases - it IS the intent, whatever else it also contains.
+    for phrase in BUTTON_SYNONYMS.get(intent, []):
+        if len(phrase) >= 3 and phrase in text:
+            return True
+    for word in _DANGEROUS_WORDS:
+        if word in text and word not in intent:
+            return False
+    for other, phrases in BUTTON_SYNONYMS.items():
+        if other == intent:
+            continue
+        for phrase in phrases:
+            if len(phrase) >= 4 and phrase in text:
+                return False  # labelled as a different known action
+    return True
+
+
 def selector_for(item: dict) -> str | None:
     """Turn one inventory item back into a selector - in code, never
     trusting the model to write selector syntax."""
@@ -73,19 +121,66 @@ class MockProvider:
         return 0
 
 
+def _installed_models(host: str) -> list[str]:
+    """Model names the local Ollama actually has installed."""
+    try:
+        sanitize_proxy_env()
+        resp = httpx.get(f"{host}/api/tags", timeout=5.0)
+        resp.raise_for_status()
+        return [m.get("name", "") for m in resp.json().get("models", [])
+                if m.get("name")]
+    except Exception:
+        return []
+
+
+def default_model(host: str) -> str:
+    """The provider's default model: OLLAMA_MODEL wins; otherwise a
+    model that is ACTUALLY INSTALLED (the previous hard-coded default
+    named a model this machine never had, which made every rung-5
+    call fail before it began). Preference order among installed
+    models: the base Qwen3 build, then any qwen3*, then the first
+    installed model. Falls back to the historical name only when
+    Ollama cannot be reached at all."""
+    env = os.environ.get("OLLAMA_MODEL")
+    if env:
+        return env
+    installed = _installed_models(host)
+    for wanted in ("qwen3-base", "qwen3-base:latest"):
+        if wanted in installed:
+            return wanted
+    for name in installed:
+        if name.startswith("qwen3"):
+            return name
+    if installed:
+        return installed[0]
+    return "qwen3:1.7b"
+
+
 class OllamaProvider:
     name = "local"
 
     def __init__(self):
         self.host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
-        self.model = os.environ.get("OLLAMA_MODEL", "qwen3:1.7b")
+        self.model = default_model(self.host)
         self._tokens = 0
 
     def _ask(self, prompt: str) -> str:
         sanitize_proxy_env()
         resp = httpx.post(f"{self.host}/api/generate",
                           json={"model": self.model, "prompt": prompt,
-                                "stream": False, "format": "json"},
+                                "stream": False, "format": "json",
+                                # Qwen3 thinks by default; under the
+                                # JSON grammar its whole answer collapsed
+                                # to an empty object (measured live:
+                                # response was '{\n\n\n}'). Thinking
+                                # OFF makes the pick a direct answer.
+                                "think": False,
+                                # Determinism first: temperature 0 and
+                                # a fixed seed, so repeated picks are
+                                # as stable as a small local model
+                                # allows (rung 5 also requires two
+                                # agreeing calls - see find_selector).
+                                "options": {"temperature": 0, "seed": 42}},
                           timeout=30.0)
         resp.raise_for_status()
         data = resp.json()
@@ -104,11 +199,24 @@ class OllamaProvider:
         except (httpx.HTTPError, json.JSONDecodeError, ValidationError):
             return ExtractedFields()
 
+    def _pick_once(self, prompt: str, inventory: list) -> int | None:
+        try:
+            pick = SelectorPick(**json.loads(self._ask(prompt)))
+        except (httpx.HTTPError, json.JSONDecodeError, ValidationError):
+            return None
+        if not 0 <= pick.index < len(inventory):
+            return None
+        return pick.index
+
     def find_selector(self, page, kind: str, name: str) -> str | None:
         """Rung 5: inventory the page's interactive elements, let the
         model pick ONE by index (schema-validated), and let code build
-        the selector. Any failure returns None - the ladder gives up
-        cleanly rather than guessing."""
+        the selector. Reliability discipline, because a small local
+        model is a shaky witness: the model is asked TWICE (temperature
+        0, fixed seed) and the two picks must AGREE, and the agreed
+        element's visible text (or id/testid) must plausibly match the
+        intent. Any disagreement, implausibility or failure returns
+        None - the ladder gives up cleanly rather than guessing."""
         try:
             inventory = page.evaluate(_INVENTORY_JS)
         except Exception:
@@ -117,16 +225,25 @@ class OllamaProvider:
             return None
         listing = "\n".join(
             f"{it['i']}: <{it['tag']}> {it['text']!r}" for it in inventory)
-        prompt = (f"Which element is the {kind} labelled or acting as "
-                  f"'{name}'? Reply with JSON only: "
+        prompt = (f"You are locating one control on a web page. Which "
+                  f"element is the {kind} that a shopper would use to "
+                  f"do '{name}'? The right element STARTS that action "
+                  f"on the product shown on this page - it is not a "
+                  f"navigation link, not a sign-in control, and not "
+                  f"the final pay/place-order control. Choose exactly "
+                  f"one element from the list. Reply with JSON only, "
+                  f"no explanation: "
                   f"{{\"index\": <number>}}.\n\n{listing}")
-        try:
-            pick = SelectorPick(**json.loads(self._ask(prompt)))
-        except (httpx.HTTPError, json.JSONDecodeError, ValidationError):
+        first = self._pick_once(prompt, inventory)
+        if first is None:
             return None
-        if not 0 <= pick.index < len(inventory):
+        second = self._pick_once(prompt, inventory)
+        if second is None or second != first:
+            return None  # the model disagrees with itself: no pick
+        item = inventory[first]
+        if not _pick_is_plausible(item, kind, name):
             return None
-        return selector_for(inventory[pick.index])
+        return selector_for(item)
 
     def tokens_used(self) -> int:
         return self._tokens

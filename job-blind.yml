@@ -1,0 +1,35 @@
+# Blind-drift job (fix pass, Item 2): identical to job.yml except
+# supplier shop-a points at the BLIND instance of Shop A on :8107 -
+# a storefront whose every control has been renamed to labels the
+# agent's dictionaries have never seen, with reordered fields,
+# reversed search results and overlays in a new position with unseen
+# dismiss words. The agent is told nothing; scripts/blind_run.py
+# starts the shops (blind A on 8107, normal B and C) and runs this
+# job into evidence/blind/. See README, "Blind drift".
+job: blind-drift-usb-c-cable-order
+product: "USB-C cable 2m"
+quantity: 20
+schedule: weekly
+suppliers:
+  - {name: shop-a, base_url: "http://localhost:8107"}
+  - {name: shop-b, base_url: "http://localhost:8102"}
+  - {name: shop-c, base_url: "http://localhost:8103"}
+criteria:
+  rank_by: landed_cost_per_unit
+  min_stock: 20
+  max_delivery_days: 7
+limits:
+  max_steps_per_site: 40
+  max_pages_per_site: 12
+  max_run_minutes: 15
+  max_tokens: 10000
+safety:
+  allow_domains: [localhost]
+  allow_actions: [goto, click, type, select, scroll, screenshot, extract, add_to_cart]
+  stop_at: checkout
+llm:
+  provider: mock
+browser:
+  provider: local
+  headless: true
+  record_video: false

@@ -30,7 +30,7 @@ from .extract import llm_fallback
 from .extract.normalise import fmt_money, parse_money
 from .report import report as report_mod
 from .report.trace import Trace, comparison_table
-from .safety.audit import AuditLog
+from .safety.audit import AuditLog, write_run_summary
 from .safety.budget import Budget
 from .safety.gate import Gate
 from .safety.killswitch import KillSwitch
@@ -48,7 +48,21 @@ def _tokens(text: str) -> list[str]:
 def _matches(product: str, title: str) -> bool:
     want = _tokens(product)
     have = " ".join(_tokens(title))
-    return all(tok in have for tok in want)
+    if not all(tok in have for tok in want):
+        return False
+    # Variant guard: the check above is substring-based, so a
+    # 1-char token matches inside unrelated words - the query token
+    # "c" (from "USB-C") is a substring of "cable", which made
+    # "USB-A Cable 2m" a match, and a reversed result order made
+    # the agent open the wrong variant (blind-drift run r_0003,
+    # before this fix). When the query HAS such short tokens, they
+    # must appear as whole parts of the candidate title too.
+    short = {t for t in re.split(r"[^a-z0-9]+", product.lower())
+             if len(t) == 1}
+    if short:
+        parts = set(re.split(r"[^a-z0-9]+", title.lower()))
+        return short <= parts
+    return True
 
 
 def is_checkout_page(page) -> bool:
@@ -184,7 +198,15 @@ class Controller:
         if page.locator("text=Sign out").count():
             return  # already signed in; the shop redirected us home
         tools.type_credentials(sup.name)
-        tools.click("Sign in")
+        # Rung 4 fallback is structural: the submit button of the
+        # form that holds the password field (an unscoped
+        # button[type='submit'] would hit the header search form
+        # first - blind-drift mode proved that too). It only fires
+        # when every name-based rung failed, e.g. a rebrand renamed
+        # the button.
+        tools.click("Sign in",
+                    css_fallback="form:has(input[type='password']) "
+                                 "button[type='submit']")
         if guards.session_expired(page):
             raise SupplierFailed(sup.name, "sign-in did not establish a session")
 
@@ -399,6 +421,16 @@ class Controller:
             raise CheckoutReached()
         raise CheckoutNotRecognised(sup.name, lines)
 
+    def _summarise(self) -> None:
+        """Record the audit chain's end state for this run
+        (runs/<run>.summary.json), so later truncation or forged
+        appends are detectable by `cartpilot audit --verify`."""
+        try:
+            write_run_summary(self.root / "audit" / "audit.jsonl",
+                              self.run_id)
+        except Exception:
+            pass  # a summary failure must never mask the run's outcome
+
     # -- main entry -------------------------------------------------------------
     def _heartbeat(self) -> None:
         """Refresh the run lock at phase boundaries so a live long
@@ -422,6 +454,7 @@ class Controller:
                 action="run", target=self.job.job, verdict="denied",
                 result=detail)
             self.trace.save(self.root / "traces")
+            self._summarise()
             return {"run": self.run_id, "outcome": "FAILED_SAFE",
                     "detail": detail, "comparison": None}
         self._lock = lock
@@ -447,6 +480,7 @@ class Controller:
                         action="run", target=job.job, verdict="killed",
                         result=detail)
             self.trace.save(root / "traces")
+            self._summarise()
             return {"run": self.run_id, "outcome": "HALTED",
                     "detail": detail, "comparison": None}
         if self._already_ran_today() and not self.force:
@@ -458,6 +492,7 @@ class Controller:
                         action="run", target=job.job, verdict="skipped",
                         result=reason)
             self.trace.save(root / "traces")
+            self._summarise()
             return {"run": self.run_id, "outcome": "SKIPPED",
                     "detail": reason, "comparison": None}
         self._budget = Budget(job.limits.model_dump())
@@ -474,10 +509,25 @@ class Controller:
         try:
             video_dir = (root / "state" / "videos"
                          if job.browser.get("record_video") else None)
+            # Real-world support: when any supplier lives off this
+            # machine, route Chromium through the local proxy relay
+            # (browser/proxyrelay.py) if the environment configures
+            # an egress proxy. Sandbox runs (all-localhost suppliers)
+            # never touch the relay.
+            from .browser import proxyrelay
+            external = any(
+                (urlparse(s.base_url).hostname or "") not in
+                ("localhost", "127.0.0.1", "::1") for s in job.suppliers)
+            relay = proxyrelay.start_env_relay() if external else None
+            proxy = ({"server": relay.url,
+                      "bypass": "localhost,127.0.0.1"} if relay else None)
             with BrowserSession(headless=self.headless,
                                 provider=job.browser.get("provider", "local"),
                                 trace_dir=root / "traces",
-                                record_video_dir=video_dir) as session:
+                                record_video_dir=video_dir,
+                                proxy=proxy,
+                                ignore_https_errors=relay is not None,
+                                proxy_relay=relay) as session:
                 try:
                     page = session.page
                     install_network_block(
@@ -492,6 +542,18 @@ class Controller:
                                          llm=self._llm)
                     if session.provider_note:
                         self.trace.event("INIT", session.provider_note)
+                    self.trace.event(
+                        "INIT",
+                        f"browser mode: "
+                        f"{'headed' if not self.headless else 'headless'}"
+                        + (f"; external suppliers reached via local "
+                           f"proxy relay at {relay.url} (egress proxy "
+                           "credentials stay in the relay, never in the "
+                           "browser or the logs); TLS errors ignored "
+                           "for this run because the egress proxy "
+                           "intercepts TLS with its own CA"
+                           if relay else
+                           "; all suppliers local, no proxy"))
                     for sup in job.suppliers:
                         self._heartbeat()
                         try:
@@ -616,6 +678,7 @@ class Controller:
                                        comparison_table(comparison.rows)
                                        if comparison else ""),
                         extra_md=extra)
+        self._summarise()
         if outcome in ("AWAIT_APPROVAL", "NEEDS_HUMAN"):
             self._record_run()
         return {"run": self.run_id, "outcome": outcome, "detail": detail,

@@ -209,8 +209,13 @@ class BrowserTools:
             qty.locator.fill(str(quantity))
         except locators.LocatorFailed:
             pass  # some shops set quantity on the cart page instead
-        found = locators.find(self.page, "button", "Add to cart",
-                              llm_fallback=(self.llm.find_selector if self.llm else None))
+        found = locators.find(
+            self.page, "button", "Add to cart",
+            # Rung 4: the submit button of the form that holds the
+            # quantity field - a structural anchor that survives a
+            # button rename (blind-drift mode renames it entirely).
+            css_fallback="form:has(input[name='qty']) button[type='submit']",
+            llm_fallback=(self.llm.find_selector if self.llm else None))
         self._note_rung5(found, "Add to cart")
         pending = self.gate.begin("add_to_cart", self.page.url,
                                   f"add to cart x{quantity}", rung=found.rung)

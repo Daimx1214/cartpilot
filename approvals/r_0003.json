@@ -1,0 +1,12 @@
+{
+  "run": "r_0003",
+  "job": "partial-usb-hub-order",
+  "status": "pending",
+  "product": "USB Hub 4-Port",
+  "quantity": 10,
+  "winner": "shop-a",
+  "landed_per_unit": 11.44,
+  "total": 114.4,
+  "cart_verified": true,
+  "note": "Stopped at checkout. NOT PAID. Approval records a decision only."
+}

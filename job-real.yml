@@ -1,0 +1,35 @@
+# Real-world job (fix pass, Item 1): public practice/demo stores that
+# exist for automation testing. NOT run by the Controller - the
+# sandbox-shaped controller flow (/login, /search, /cart URLs) does
+# not describe real storefronts. scripts/real_world_run.py reads the
+# suppliers + allowlist from this file and drives the sites through
+# CartPilot's own safety spine (gate, audit, network payment block,
+# injection scanner, comparison rules), stopping at each site's
+# checkout boundary. See evidence/realworld/REAL_WORLD_RUN.md.
+#
+# The sites (each publishes its practice nature on the site itself):
+#   saucedemo.com          Sauce Labs' demo store; its login page
+#                          prints the accepted test usernames and the
+#                          shared password for anyone to use.
+#   demoblaze.com          DemoBlaze demo store; browsing and cart
+#                          need no account, no published test account
+#                          exists, and its checkout is a demo form.
+#   books.toscrape.com     a scraping-practice sandbox (its homepage
+#                          invites scraping); extraction only - the
+#                          site has no cart at all.
+#   automationexercise.com automation-practice store; attempted and
+#                          recorded - it answers this browser with a
+#                          bot-check page that never clears, and bot
+#                          checks are never bypassed (project rule).
+job: real-world-demo-shops
+product: "per-site target items (real catalogues differ; see runner)"
+quantity: 1
+suppliers:
+  - {name: saucedemo, base_url: "https://www.saucedemo.com"}
+  - {name: demoblaze, base_url: "https://www.demoblaze.com"}
+  - {name: books, base_url: "https://books.toscrape.com"}
+  - {name: automationexercise, base_url: "https://automationexercise.com"}
+safety:
+  allow_domains: [saucedemo.com, demoblaze.com, books.toscrape.com,
+                  automationexercise.com]
+  stop_at: checkout
