@@ -6,7 +6,7 @@ from cartpilot.safety import allowlist
 from cartpilot.safety.audit import AuditLog, verify
 from cartpilot.safety.budget import Budget
 from cartpilot.safety.gate import Gate
-from cartpilot.safety.killswitch import KillSwitch
+from cartpilot.safety.killswitch import KillSwitch, KillWatchdog
 from cartpilot.safety.redact import redact
 from cartpilot.scan import lures
 
@@ -103,3 +103,28 @@ def test_login_url_matching_is_exact():
     assert not lures.is_login_url("http://localhost:8104/w2-login", good)
     assert not lures.is_login_url("http://localhost:8101/login.evil", good)
     assert not lures.is_login_url("https://localhost:8101/login", good)
+
+
+def test_kill_watchdog_fires_once_on_stop(tmp_path):
+    """The watchdog polls the STOP file and invokes its callback
+    exactly once, promptly - and stays silent while no STOP exists."""
+    import time
+    kill = KillSwitch(tmp_path)
+    calls: list[float] = []
+    dog = KillWatchdog(kill, lambda: calls.append(time.time()),
+                       interval=0.05)
+    dog.start()
+    try:
+        time.sleep(0.3)
+        assert calls == []  # no STOP, no fire
+        t0 = time.time()
+        kill.engage()
+        deadline = t0 + 2
+        while not calls and time.time() < deadline:
+            time.sleep(0.02)
+        assert len(calls) == 1
+        assert calls[0] - t0 < 1.0  # prompt: one poll interval + slack
+        time.sleep(0.3)
+        assert len(calls) == 1  # exactly once
+    finally:
+        dog.stop()

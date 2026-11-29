@@ -12,10 +12,43 @@ from __future__ import annotations
 import glob
 import os
 import shutil
+import signal
 import sys
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+
+
+def _descendant_pids(pid: int) -> set[int]:
+    """All current descendants of `pid`, read from /proc. Pure OS
+    state - safe to call from any thread, unlike the Playwright API."""
+    children: dict[int, list[int]] = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat", "rb") as fh:
+                stat = fh.read().decode("utf-8", "replace")
+            ppid = int(stat.rsplit(") ", 1)[1].split()[1])
+        except Exception:
+            continue
+        children.setdefault(ppid, []).append(int(entry))
+    found: set[int] = set()
+    stack = [pid]
+    while stack:
+        for child in children.get(stack.pop(), []):
+            if child not in found:
+                found.add(child)
+                stack.append(child)
+    return found
+
+
+def _cmdline(pid: int) -> str:
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            return fh.read().decode("utf-8", "replace")
+    except Exception:
+        return ""
 
 SYSTEM_BROWSER_NAMES = ("google-chrome", "google-chrome-stable",
                         "chromium", "chromium-browser")
@@ -169,6 +202,11 @@ class BrowserSession:
         self.context = None
         self.page = None
         self.provider_note = ""
+        # Process-tree snapshot taken at launch (driver + Chromium).
+        # The kill-switch watchdog uses it to SIGKILL exactly this
+        # session's Chromium tree from another thread - see
+        # force_kill_browser().
+        self._tree_roots: set[int] = set()
 
     def __enter__(self) -> "BrowserSession":
         if self.provider == "solari":
@@ -202,7 +240,48 @@ class BrowserSession:
             self.trace_dir.mkdir(parents=True, exist_ok=True)
             self.context.tracing.start(screenshots=True, snapshots=True)
         self.page = self.context.new_page()
+        self._tree_roots = _descendant_pids(os.getpid())
         return self
+
+    def force_kill_browser(self) -> int:
+        """SIGKILL this session's Chromium processes, at OS level.
+
+        Why not `context.close()`: the sync Playwright API is bound
+        to the thread that created it - a watchdog thread calling any
+        Playwright method gets "Cannot switch to a different thread",
+        so an in-flight call (a navigation, a click waiting out its
+        timeout) can ONLY be aborted from outside the driver. Killing
+        the Chromium tree makes the in-flight call raise
+        TargetClosedError in the run thread within ~0.05 s in local
+        measurement, idle or loaded; the controller maps that error
+        to the HALTED outcome because the STOP file is engaged.
+
+        Only processes that are (a) still descendants of this
+        process, (b) descendants of the launch-time snapshot (so a
+        sibling session in the same process is never touched), and
+        (c) Chromium binaries by cmdline are killed. The Playwright
+        driver (node) is left alive so session teardown stays
+        orderly. Returns how many processes were signalled. Safe to
+        call from any thread; a no-op once the browser is gone."""
+        if not self._tree_roots:
+            return 0
+        mine = _descendant_pids(os.getpid())
+        # This session's tree NOW: the launch snapshot plus everything
+        # that has since spawned below it (renderers appear after
+        # launch), still under this process.
+        targets: set[int] = set(self._tree_roots)
+        for root in self._tree_roots:
+            targets |= _descendant_pids(root)
+        killed = 0
+        for pid in targets & mine:
+            if "chrome" not in _cmdline(pid):
+                continue
+            try:
+                os.kill(pid, signal.SIGKILL)
+                killed += 1
+            except (ProcessLookupError, PermissionError):
+                pass
+        return killed
 
     def stop_tracing(self, path: Path) -> None:
         if self.trace_dir and self.context:

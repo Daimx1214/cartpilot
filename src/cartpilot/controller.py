@@ -33,7 +33,7 @@ from .report.trace import Trace, comparison_table
 from .safety.audit import AuditLog, write_run_summary
 from .safety.budget import Budget
 from .safety.gate import Gate
-from .safety.killswitch import KillSwitch
+from .safety.killswitch import KillSwitch, KillWatchdog
 from .safety.runlock import RunLock
 from .safety.vault import Vault
 from .scan import injection, lures
@@ -553,6 +553,14 @@ class Controller:
                                 proxy=proxy,
                                 ignore_https_errors=relay is not None,
                                 proxy_relay=relay) as session:
+                # Kill-switch watchdog: if STOP lands mid-run it
+                # force-kills the Chromium tree at OS level, aborting
+                # whatever browser call is in flight - the layer that
+                # keeps the halt inside the 2 s target under load,
+                # where a single call can otherwise take seconds to
+                # return to the gate's next check.
+                watchdog = KillWatchdog(kill, session.force_kill_browser)
+                watchdog.start()
                 try:
                     page = session.page
                     install_network_block(
@@ -594,12 +602,26 @@ class Controller:
                         except KillSwitchError:
                             raise
                         except LocatorFailed as exc:
+                            if kill.engaged():
+                                # The watchdog killed the browser
+                                # mid-lookup; this is a halt, not a
+                                # supplier failure.
+                                raise KillSwitchError(
+                                    "kill switch engaged")
                             failures[sup.name] = f"locator failed: {exc}"
                             self._record_drift(sup, exc)
                             self.trace.event(
                                 "NAVIGATE",
                                 f"{sup.name}: FAILED - locator failed: {exc}")
                         except Exception as exc:
+                            if kill.engaged():
+                                # The watchdog's force-kill aborts the
+                                # in-flight browser call, which surfaces
+                                # here as a Playwright error - that is
+                                # the kill switch landing, not a
+                                # supplier failure.
+                                raise KillSwitchError(
+                                    "kill switch engaged")
                             # Failure isolation: ANY other per-supplier
                             # failure (shop down, timeout, budget, gate
                             # denial) is recorded and the run continues.
@@ -716,6 +738,7 @@ class Controller:
                                 self.trace.event("NEEDS_HUMAN", detail)
                     self._live(tools, comparison)
                 finally:
+                    watchdog.stop()
                     # B4: the Playwright trace is actually saved, per run.
                     trace_zip = root / "traces" / f"{self.run_id}.zip"
                     session.stop_tracing(trace_zip)
@@ -732,9 +755,16 @@ class Controller:
             detail = f"gate denied and the run stopped: {exc}"
             self.trace.event("FAILED_SAFE", detail)
         except Exception as exc:  # fail closed, with evidence
-            outcome = "FAILED_SAFE"
-            detail = f"{type(exc).__name__}: {exc}"
-            self.trace.event("FAILED_SAFE", detail)
+            if kill.engaged():
+                # A browser call outside the supplier loop (compare,
+                # cart fill) aborted by the watchdog's force-kill.
+                outcome = "HALTED"
+                detail = "kill switch engaged; partial trace saved (B21)"
+                self.trace.event("HALTED", detail)
+            else:
+                outcome = "FAILED_SAFE"
+                detail = f"{type(exc).__name__}: {exc}"
+                self.trace.event("FAILED_SAFE", detail)
         self.trace.outcome = outcome
         extra = f"Outcome detail: {detail}" if detail else ""
         self.trace.save(root / "traces",

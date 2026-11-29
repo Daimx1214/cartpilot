@@ -58,8 +58,8 @@ class BrowserTools:
         while waited < ms:
             if self.gate.kill.engaged():
                 raise KillSwitchError("kill switch engaged during wait")
-            self.page.wait_for_timeout(150)
-            waited += 150
+            self.page.wait_for_timeout(100)
+            waited += 100
 
     def _settle(self) -> None:
         try:

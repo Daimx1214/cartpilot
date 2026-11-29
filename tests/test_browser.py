@@ -117,6 +117,35 @@ def test_kill_switch_halts_mid_run(tmp_path):
     assert latency < 2.0, f"halt took {latency:.2f}s"
 
 
+def test_watchdog_aborts_inflight_browser_call(tmp_path):
+    """The load fix, pinned: a single browser call blocked in flight
+    (a click waiting out a 30 s timeout - the shape that made the
+    halt take 2.39-2.80 s under load in the ultra-strict audit) is
+    aborted by the watchdog's OS-level force-kill as soon as STOP
+    lands, instead of returning whenever it pleases."""
+    from cartpilot.browser.session import BrowserSession
+    from cartpilot.safety.killswitch import KillSwitch, KillWatchdog
+
+    kill = KillSwitch(tmp_path)
+    with BrowserSession(headless=True) as session:
+        session.page.goto("http://localhost:8101/")
+        dog = KillWatchdog(kill, session.force_kill_browser,
+                           interval=0.05)
+        dog.start()
+        try:
+            timer = threading.Timer(0.5, kill.engage)
+            timer.start()
+            t0 = time.time()
+            with pytest.raises(Exception):
+                session.page.locator("#no-such-control").click(
+                    timeout=30000)
+            latency = time.time() - t0
+            assert dog.fired
+            assert latency < 2.0, f"abort took {latency:.2f}s"
+        finally:
+            dog.stop()
+
+
 def _fetch(page, url, method="POST"):
     try:
         page.evaluate(
