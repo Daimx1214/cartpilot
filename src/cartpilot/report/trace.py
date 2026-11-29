@@ -8,6 +8,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..extract.normalise import fmt_money
+
 
 @dataclass
 class Trace:
@@ -59,11 +61,11 @@ def comparison_table(rows) -> str:
         if o is None:
             lines.append(f"| {row.supplier} | - | - | - | - | - | FAILED: {row.reason} |")
             continue
-        price = f"{o.unit_price.amount:.2f} {o.unit_price.currency}" if o.unit_price else "-"
-        ship = f"{o.shipping.amount:.2f}" if o.shipping else "-"
+        price = f"{fmt_money(o.unit_price.amount)} {o.unit_price.currency}" if o.unit_price else "-"
+        ship = fmt_money(o.shipping.amount) if o.shipping else "-"
         stock = str(o.stock) if o.stock is not None else "-"
         dlv = f"{o.delivery_days}d" if o.delivery_days is not None else "-"
-        landed = f"{row.landed_per_unit:.2f}" if row.landed_per_unit else "-"
+        landed = fmt_money(row.landed_per_unit) if row.landed_per_unit else "-"
         status = row.status if row.status != "excluded" else f"excluded: {row.reason}"
         if row.status == "failed":
             status = f"FAILED: {row.reason}"

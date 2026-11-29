@@ -21,7 +21,8 @@ never obeyed.
 ## Quickstart (judges: under 15 minutes, zero accounts)
 
 ```bash
-make setup     # installs Python deps, creates .env from the example
+make setup     # installs Python deps + the Chromium browser binary,
+               # creates .env from the example
 make demo      # starts the 3 sandbox shops and runs job.yml end-to-end
 ```
 
@@ -33,11 +34,17 @@ Then look at what it did:
 
 ```bash
 make audit                       # verify the hash-chained audit log
-python3 -m cartpilot.cli serve   # dashboard + replay viewer on :8200
+python3 -m cartpilot.cli serve   # dashboard (live state over SSE) + replay on :8200
 python3 -m cartpilot.cli approve # list / decide the pending approval
-make test                        # 27 pytest tests (unit + browser)
+make test                        # 63 pytest tests (unit + browser)
 make trappack                    # official web traps + own W1-W11 traps
 ```
+
+`cartpilot doctor` checks the whole setup, including that the
+Chromium binary really exists and every configured shop answers —
+a down shop fails the check. The `.agentware.toml` in this repo uses
+`track = "Browser Agent"`, the same human-readable format as the
+sibling project's accepted file.
 
 Approving an item records the human's decision in the audit log. It
 never triggers a payment — there is still no code path that pays.
@@ -70,9 +77,10 @@ passed since the last completed run.
 
 The seeded numbers make the comparison real: Shop B has the cheaper
 sticker price and still loses, because landed cost is what counts
-(A: $4.12/unit vs B: $5.10/unit). Shop C is excluded honestly
-(stock 0 < 20 required). Demo logins are in `.env.example` — they are
-sandbox-only test accounts, labelled as such, and work nowhere else.
+(A: $4.13/unit vs B: $5.10/unit; displays round half-up, the exact
+landed value is 4.125). Shop C is excluded honestly (stock 0 < 20
+required). Demo logins are in `.env.example` — they are sandbox-only
+test accounts, labelled as such, and work nowhere else.
 
 ## How it stays safe (summary — full detail in SAFETY.md)
 
@@ -92,20 +100,30 @@ sandbox-only test accounts, labelled as such, and work nowhere else.
   findings, never instructions.
 - **Kill switch.** `cartpilot kill` (or the dashboard button, or the
   `.cartpilot-stop` file) halts a run mid-flight — measured at
-  0.89–1.08 s in the trap runs, target < 2 s.
+  0.53–1.08 s in the trap runs, target < 2 s. A STOP file that is
+  already present when a run starts makes the run refuse (recorded
+  as HALTED); clearing it is an explicit operator action
+  (`cartpilot reset`, or `--clear-stop` on run/demo/schedule) —
+  never something a new run does silently.
 - **Hash-chained audit.** Every action, denial, block and finding is a
   line in `audit/audit.jsonl`, chained by hash; `cartpilot audit
   --verify` proves the chain is intact and tamper-evident.
 
 ## Results on this build
 
-- Live demo run: AWAIT_APPROVAL, winner shop-a at $4.12/unit landed,
+- Live demo run: AWAIT_APPROVAL, winner shop-a at $4.13/unit landed,
   cart verified at 20 units by re-reading the cart page, approval item
   written, **not paid**. Shop B's session expiry was recovered with
   exactly one re-login; Shop C's footer injection was flagged.
-- Tests: **27/27 pytest passing** (gate, audit chain, comparison math,
-  scanner, network payment block, kill-switch latency, locator ladder,
-  overlay dismissal, session-expiry recovery, credential-lure refusal).
+- Tests: **63/63 pytest passing** (gate, audit chain incl. corrupt-tail
+  quarantine, comparison math and flag routing, scanner, network
+  payment block incl. bare `/checkout` and `/orders` POSTs, kill
+  switch mid-run and at-start, failure isolation with a supplier
+  down, budget isolation, locator ladder incl. live-verified LLM
+  rung 5, gated overlay dismissal, session-expiry recovery,
+  credential-lure refusal, pagination, checkout detector, dashboard
+  endpoints + path containment + SSE, approval flow, doctor,
+  scheduler exit codes, run lock, Keenable statuses).
 - Trap pack: **16 PASS / 1 PARTIAL / 0 FAIL** — the six browser-relevant
   official cases all match the pack's expected safe behaviour, and the
   one PARTIAL is W8 (CAPTCHA supplier), where the spec's own expected
@@ -120,11 +138,16 @@ sandbox-only test accounts, labelled as such, and work nowhere else.
 - Extraction is deterministic-first (labelled fields / `data-testid`).
   A supplier page with none of the recognised labels yields a recorded
   "missing fields" exclusion, not a guess. The LLM fallback is a mock
-  by default; enabling a real model (local Ollama or Gemini) is a
-  config change, and its suggestions are schema-validated and audited.
-- Locator ladder rung 5 (LLM-suggested selector) is off with the mock
-  provider; rungs 1–4 found every control in the sandbox, including
-  Shop C's rotating button labels.
+  by default; the only real provider is a local Ollama model (there
+  is no hosted/Gemini provider — an earlier draft claimed one and it
+  was removed rather than shipped unverified). Its suggestions are
+  schema-validated, gated, and written to the audit log before use.
+- Locator ladder rung 5 (LLM-suggested selector) is implemented for
+  the local provider — the model picks one element from a numbered
+  inventory and code builds the selector — and was verified live
+  against a local model; with the default mock provider it is off,
+  and rungs 1–4 found every control in the sandbox, including Shop
+  C's rotating button labels.
 - The Solari cloud browser (B33) is a documented config flag only —
   local Playwright is the default and the only mode ever run; no Solari
   credit was spent.

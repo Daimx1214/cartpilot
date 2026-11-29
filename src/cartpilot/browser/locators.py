@@ -6,8 +6,11 @@ interaction tries the rungs in order and logs which rung worked:
   2. Visible-text synonyms (case-insensitive)
   3. Label / placeholder / test-id
   4. CSS structure near a known anchor (caller-supplied)
-  5. LLM fallback - returns a selector *description* only, schema-checked;
-     code still performs the action (mock provider returns nothing)
+  5. LLM fallback - the provider picks one element from a numbered
+     inventory of the page's interactive elements; the pick is
+     schema-validated and turned back into a selector by CODE, which
+     still performs the action. Every rung-5 use is audit-logged by
+     the tool layer before the action runs. (Mock provider: no rung 5.)
   6. Give up cleanly - raise with a snapshot of the visible text
 """
 from __future__ import annotations
@@ -89,14 +92,20 @@ def find(page, kind: str, name: str, *, css_fallback: str | None = None,
         except Exception:
             pass
 
-    # Rung 5 - LLM fallback: a schema-checked selector string, nothing more
+    # Rung 5 - LLM fallback: a schema-validated selector, nothing more.
+    # The provider may only return a plain CSS/text selector produced
+    # from its element inventory - no scripts, no URLs, no chains.
     if llm_fallback is not None:
         try:
             selector = llm_fallback(page, kind, name)
         except Exception:
             selector = None
         if selector and isinstance(selector, str) and \
-                selector.startswith(("[", ".", "#", "text=", "css=")):
+                len(selector) <= 200 and \
+                not any(bad in selector.lower() for bad in
+                        ("javascript", "url(", "expression(", "<", ">")) and \
+                (selector[0].isalpha() or
+                 selector.startswith(("[", ".", "#", "text=", "css="))):
             try:
                 loc = page.locator(selector)
                 if _visible(loc):

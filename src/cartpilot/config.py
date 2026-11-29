@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+SUPPORTED_RANK_BY = ("landed_cost_per_unit",)
 
 
 def load_dotenv(root: Path) -> None:
@@ -43,6 +45,15 @@ class Criteria(BaseModel):
     rank_by: str = "landed_cost_per_unit"
     min_stock: int = 1
     max_delivery_days: int = 30
+
+    @field_validator("rank_by")
+    @classmethod
+    def _rank_by_supported(cls, value: str) -> str:
+        if value not in SUPPORTED_RANK_BY:
+            raise ValueError(
+                f"unsupported criteria.rank_by: {value!r} - supported: "
+                f"{', '.join(SUPPORTED_RANK_BY)}")
+        return value
 
 
 class Limits(BaseModel):

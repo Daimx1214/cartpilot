@@ -24,7 +24,16 @@ def _line_hash(body: dict) -> str:
 
 
 class AuditLog:
-    """Thread-safe append-only writer for one audit file."""
+    """Thread-safe append-only writer for one audit file.
+
+    Robustness: a corrupt tail (e.g. a line truncated by a crash
+    mid-write) must not crash every later run. On open, lines are
+    scanned; the first unparseable line and everything after it are
+    moved verbatim to `<file>.quarantine` (evidence preserved, nothing
+    silently dropped) and the chain resumes from the last good line.
+    `verify()` still reports a corrupt file as broken - quarantine is
+    a recovery path for writers, not a way to launder history.
+    """
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -32,12 +41,34 @@ class AuditLog:
         self._lock = threading.Lock()
         self._seq = 0
         self._prev = "GENESIS"
+        self.quarantined = 0
         if self.path.exists():
-            last = None
+            good: list[str] = []
+            bad: list[str] = []
             for line in self.path.read_text().splitlines():
-                if line.strip():
-                    last = json.loads(line)
-            if last is not None:
+                if not line.strip():
+                    continue
+                if bad:
+                    bad.append(line)
+                    continue
+                try:
+                    parsed = json.loads(line)
+                    int(parsed["seq"]); parsed["hash"]
+                except (json.JSONDecodeError, KeyError, TypeError,
+                        ValueError):
+                    bad.append(line)
+                    continue
+                good.append(line)
+            if bad:
+                self.quarantined = len(bad)
+                quarantine = self.path.with_suffix(
+                    self.path.suffix + ".quarantine")
+                with quarantine.open("a") as fh:
+                    fh.write("\n".join(bad) + "\n")
+                self.path.write_text(
+                    "".join(line + "\n" for line in good))
+            if good:
+                last = json.loads(good[-1])
                 self._seq = int(last["seq"])
                 self._prev = last["hash"]
 

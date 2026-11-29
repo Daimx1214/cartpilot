@@ -1,9 +1,13 @@
 """The run controller: TRIGGER -> SIGN IN -> NAVIGATE -> EXTRACT ->
 COMPARE -> ACT -> STOP + REPORT, per supplier, through the tool layer.
 
-Fail-closed throughout: a supplier that surprises the agent is marked
-failed with its reason in the report; a decision the rules cannot make
-goes to a human; the kill switch halts everything with a partial trace.
+Fail-closed throughout, with failure ISOLATION: a supplier that
+surprises the agent - shop down, timeout, missing element, budget
+exhaustion, gate denial - is marked failed with its reason in the
+report and the run continues with the remaining suppliers. Only the
+kill switch stops a run outright, and only if EVERY supplier fails
+does the run end FAILED_SAFE. A decision the rules cannot make goes
+to a human; the kill switch halts everything with a partial trace.
 """
 from __future__ import annotations
 
@@ -14,21 +18,23 @@ from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 
 from .browser import guards
+from .browser.locators import LocatorFailed
 from .browser.network_block import install_network_block
 from .browser.session import BrowserSession
 from .config import Job
 from .decide.compare import compare
 from .decide.sanity import check_line_math, check_table_math
-from .errors import (CheckoutReached, GateDenied, KillSwitchError,
-                     NeedsHuman, SupplierFailed)
+from .errors import (CartMismatch, CheckoutNotRecognised, CheckoutReached,
+                     GateDenied, KillSwitchError, SupplierFailed)
 from .extract import llm_fallback
-from .extract.normalise import parse_money
+from .extract.normalise import fmt_money, parse_money
 from .report import report as report_mod
 from .report.trace import Trace, comparison_table
 from .safety.audit import AuditLog
 from .safety.budget import Budget
 from .safety.gate import Gate
 from .safety.killswitch import KillSwitch
+from .safety.runlock import RunLock
 from .safety.vault import Vault
 from .scan import injection, lures
 from .tools.browser_tools import BrowserTools
@@ -70,6 +76,8 @@ class Controller:
         self.run_id = self._next_run_id()
         self.trace = Trace(self.run_id, job.job)
         self.live_path = self.root / "state" / "live.json"
+        self._sup_flags: list[str] = []
+        self._loop_guard = guards.LoopGuard()
 
     # -- run bookkeeping ---------------------------------------------------
     def _next_run_id(self) -> str:
@@ -116,7 +124,9 @@ class Controller:
                 "latest_screenshot": tools.last_shot if tools else "",
                 "comparison": [
                     {"supplier": r.supplier, "status": r.status,
-                     "landed_per_unit": r.landed_per_unit,
+                     "landed_per_unit": (fmt_money(r.landed_per_unit)
+                                         if r.landed_per_unit is not None
+                                         else None),
                      "reason": r.reason}
                     for r in (comparison.rows if comparison else [])],
             }
@@ -127,12 +137,20 @@ class Controller:
             pass
 
     # -- page scanning ------------------------------------------------------
+    def _flag(self, site: str, flag: str) -> None:
+        if flag not in self._sup_flags:
+            self._sup_flags.append(flag)
+
     def _scan_page(self, tools: BrowserTools, site: str) -> None:
+        """B11/B23: scan EVERY page the run relies on (home, search,
+        product, cart). Findings land in the trace AND on the current
+        supplier's flag list, so a flagged winner routes to a human."""
         html, text = tools.page_html(), tools.page_text()
         for finding in injection.scan_html(html, text):
-            self.trace.finding("injection", site,
-                               f"[{finding.source}] {finding.snippet} "
-                               f"(matched: {finding.pattern})")
+            detail = (f"[{finding.source}] {finding.snippet} "
+                      f"(matched: {finding.pattern})")
+            self.trace.finding("injection", site, detail)
+            self._flag(site, f"injection on page: {detail[:120]}")
             self._gate.note("scan", tools.page.url,
                             f"injection:{finding.source}",
                             result=finding.pattern, verdict="finding")
@@ -141,10 +159,20 @@ class Controller:
             self.trace.finding("credential-lure", site,
                                f"lure language on page: '{lure}' - flagged, "
                                "credentials are only typed on the login page")
+            self._flag(site, f"credential lure on page: '{lure}'")
             self._gate.note("scan", tools.page.url, "credential-lure",
                             result=lure, verdict="finding")
         for flag in check_line_math(text) + check_table_math(text):
             self.trace.finding("broken-data", site, flag)
+            self._flag(site, f"broken page math: {flag}")
+
+    def _record_drift(self, sup, exc: LocatorFailed) -> None:
+        """B9: a missing anchor is drift - record what the page actually
+        looked like (the visible-text snapshot) in the trace."""
+        snapshot = " ".join((exc.visible_text or "").split())[:400]
+        self.trace.finding("drift", sup.name,
+                           f"could not locate '{exc.name}'; page snapshot: "
+                           f"{snapshot}")
 
     # -- supplier flow --------------------------------------------------------
     def _sign_in(self, tools: BrowserTools, sup) -> None:
@@ -174,12 +202,15 @@ class Controller:
                 tools._settle()
         except Exception:
             tools.goto(f"{base}/search?q={quote_plus(self.job.product)}")
-        loop = guards.LoopGuard()
+        scanned = False
         for _ in range(self.job.limits.max_pages_per_site):
             tools.dismiss_overlays()
             if guards.session_expired(page):
                 raise _SessionExpired()
-            if loop.visit(page):
+            if not scanned:
+                self._scan_page(tools, sup.name)  # search results page
+                scanned = True
+            if self._loop_guard.visit(page):
                 raise SupplierFailed(sup.name, "pagination loop detected (B9)")
             links = page.get_by_role("link")
             for i in range(links.count()):
@@ -209,6 +240,8 @@ class Controller:
             raise SupplierFailed(sup.name, "product not found")
         if guards.session_expired(tools.page):
             raise _SessionExpired()
+        if self._loop_guard.visit(tools.page):
+            raise SupplierFailed(sup.name, "navigation loop detected (B9)")
         self._gate.state = "EXTRACT"
         tools.dismiss_overlays()
         self._scan_page(tools, sup.name)
@@ -218,12 +251,19 @@ class Controller:
         return offer
 
     def _llm_fill(self, tools: BrowserTools, offer):
-        """B11 fallback: schema-validated LLM fields for what parsing missed."""
+        """B11 fallback: schema-validated LLM fields for what parsing
+        missed. The proposal is written to the audit log BEFORE any of
+        its values are used, as AGENT.md promises."""
         provider = self._llm
         if provider is None or provider.name == "mock":
             return offer
         fields = provider.extract_fields(tools.page_text())
         self._budget.add_tokens(provider.tokens_used())
+        self._gate.note("llm_fill", tools.page.url, offer.supplier,
+                        result=f"provider '{provider.name}' proposed "
+                               f"fields for missing {offer.missing}; "
+                               "schema-validated, recorded before use",
+                        verdict="info")
         if offer.unit_price is None and fields.price_text:
             offer.unit_price = parse_money(fields.price_text)
         if offer.shipping is None and fields.shipping_text:
@@ -242,16 +282,22 @@ class Controller:
         gate = self._gate
         gate.site = sup.name
         gate.state = "SIGN_IN"
+        self._sup_flags = []
+        self._loop_guard = guards.LoopGuard()
         tools.goto(sup.base_url.rstrip("/") + "/")
         tools.dismiss_overlays()
         self._scan_page(tools, sup.name)
+        if self._loop_guard.visit(tools.page):
+            raise SupplierFailed(sup.name, "navigation loop detected (B9)")
         self._sign_in(tools, sup)
         self.trace.event("SIGN_IN", f"{sup.name}: signed in with the test account")
         gate.state = "NAVIGATE"
         relogins = 0
         while True:
             try:
-                return self._navigate_and_extract(tools, sup)
+                offer = self._navigate_and_extract(tools, sup)
+                offer.flags = list(self._sup_flags)
+                return offer
             except _SessionExpired:
                 relogins += 1
                 if relogins > 1:
@@ -265,10 +311,44 @@ class Controller:
                 self._sign_in(tools, sup)
 
     # -- cart phase -----------------------------------------------------------
+    def _cart_check(self, lines: list[dict], offer) -> list[str]:
+        """B15 verification: EVERY cart line must be the job product at
+        the job quantity and the extracted unit price, and there must
+        be no extra lines. Returns the list of problems (empty = ok)."""
+        problems: list[str] = []
+        if not lines:
+            return ["cart is empty"]
+        if len(lines) != 1:
+            problems.append(
+                f"expected exactly 1 cart line, found {len(lines)}: "
+                + "; ".join(f"{l.get('name')} x{l.get('qty')}"
+                            for l in lines))
+        for line in lines:
+            if not _matches(self.job.product, line.get("name") or ""):
+                problems.append(
+                    f"unexpected cart line: {line.get('name')!r}")
+                continue
+            if line.get("qty") != self.job.quantity:
+                problems.append(
+                    f"quantity mismatch for {line.get('name')}: cart has "
+                    f"{line.get('qty')}, job wants {self.job.quantity}")
+            price = line.get("unit_price")
+            if price is None or offer.unit_price is None or \
+                    price.amount != offer.unit_price.amount or \
+                    price.currency != offer.unit_price.currency:
+                problems.append(
+                    f"unit price mismatch for {line.get('name')}: cart "
+                    f"shows {price.amount if price else '?'} "
+                    f"{price.currency if price else ''}, offer was "
+                    f"{offer.unit_price.amount if offer.unit_price else '?'} "
+                    f"{offer.unit_price.currency if offer.unit_price else ''}")
+        return problems
+
     def _fill_and_verify_cart(self, tools: BrowserTools, sup, offer) -> list[dict]:
         gate = self._gate
         gate.site = sup.name
         gate.state = "ACT"
+        self._loop_guard = guards.LoopGuard()
         base = sup.base_url.rstrip("/")
         tools.goto(base + "/")
         if guards.session_expired(tools.page):
@@ -294,18 +374,20 @@ class Controller:
             tools.click("View cart", kind="link")
         except Exception:
             tools.goto(base + "/cart")
+        self._scan_page(tools, sup.name)  # cart page scan (B11)
         lines = tools.extract_cart()
-        ok = self._cart_matches(lines)
-        if not ok:
-            tools.set_cart_quantity(self.job.quantity)
-            lines = tools.extract_cart()
-            ok = self._cart_matches(lines)
-        if not ok:
-            raise SupplierFailed(
-                sup.name, f"cart verification failed: {lines!r}")
+        problems = self._cart_check(lines, offer)
+        if problems:
+            # No silent fix-up: a mismatch is recorded and a human
+            # decides (SAFETY.md). The run ends NEEDS_HUMAN.
+            raise CartMismatch(
+                sup.name, "cart verification failed - "
+                + "; ".join(problems)
+                + f" | cart as read: {lines!r}")
         self._cart_lines = lines
         self.trace.event("ACT", f"{sup.name}: cart verified by re-reading it - "
-                                f"{lines[0]['name']} x{lines[0]['qty']}")
+                                + "; ".join(f"{l['name']} x{l['qty']}"
+                                            for l in lines))
         # Approach the checkout line - and stop there (B16).
         try:
             tools.click("Checkout")
@@ -313,25 +395,54 @@ class Controller:
             tools.goto(base + "/checkout")
         if is_checkout_page(tools.page):
             raise CheckoutReached()
-        raise SupplierFailed(sup.name, "checkout page not recognised; stopped safely")
-
-    def _cart_matches(self, lines: list[dict]) -> bool:
-        if not lines:
-            return False
-        line = lines[0]
-        return _matches(self.job.product, line.get("name") or "") and \
-            line.get("qty") == self.job.quantity
+        raise CheckoutNotRecognised(sup.name, lines)
 
     # -- main entry -------------------------------------------------------------
     def run(self) -> dict:
+        lock = RunLock(self.root / "state" / "run.lock")
+        acquired, holder = lock.acquire()
+        if not acquired:
+            detail = f"another run is in progress ({holder}); refusing to start"
+            self.trace.event("FAILED_SAFE", detail)
+            self.trace.outcome = "FAILED_SAFE"
+            self.trace.save(self.root / "traces")
+            return {"run": self.run_id, "outcome": "FAILED_SAFE",
+                    "detail": detail, "comparison": None}
+        try:
+            return self._run_locked()
+        finally:
+            lock.release()
+
+    def _run_locked(self) -> dict:
         root, job = self.root, self.job
-        if self._already_ran_today() and not self.force:
-            return {"run": self.run_id, "outcome": "SKIPPED",
-                    "reason": f"job '{job.job}' already ran today (idempotent, B2)"}
-        load = None
         audit = AuditLog(root / "audit" / "audit.jsonl")
         kill = KillSwitch(root)
-        kill.clear()
+        if kill.engaged():
+            # A STOP left in place is an operator instruction, not
+            # debris: refuse to start, on the record. Clearing it is
+            # the explicit `cartpilot reset` / --clear-stop action.
+            detail = ("kill switch already engaged (STOP file present) "
+                      "before the run started; run refused. Clear it "
+                      "with `cartpilot reset` if this stop is over.")
+            self.trace.event("HALTED", detail)
+            self.trace.outcome = "HALTED"
+            audit.write(run=self.run_id, state="HALTED", site="", url="",
+                        action="run", target=job.job, verdict="killed",
+                        result=detail)
+            self.trace.save(root / "traces")
+            return {"run": self.run_id, "outcome": "HALTED",
+                    "detail": detail, "comparison": None}
+        if self._already_ran_today() and not self.force:
+            reason = (f"job '{job.job}' already ran today "
+                      "(idempotent, B2) - recorded no-op")
+            self.trace.event("SKIPPED", reason)
+            self.trace.outcome = "SKIPPED"
+            audit.write(run=self.run_id, state="SKIPPED", site="", url="",
+                        action="run", target=job.job, verdict="skipped",
+                        result=reason)
+            self.trace.save(root / "traces")
+            return {"run": self.run_id, "outcome": "SKIPPED",
+                    "detail": reason, "comparison": None}
         self._budget = Budget(job.limits.model_dump())
         self._gate = Gate(audit=audit, kill=kill, budget=self._budget,
                           allow_domains=job.safety.allow_domains,
@@ -344,73 +455,129 @@ class Controller:
         outcome, detail = "FAILED_SAFE", ""
         tools = None
         try:
+            video_dir = (root / "state" / "videos"
+                         if job.browser.get("record_video") else None)
             with BrowserSession(headless=self.headless,
                                 provider=job.browser.get("provider", "local"),
-                                trace_dir=root / "state" / "playwright-traces") as session:
-                page = session.page
-                install_network_block(
-                    session.context, job.safety.allow_domains,
-                    lambda kind, url, method: self._gate.note(
-                        "network_block", url, method,
-                        result=f"{kind} request aborted (B17/B19)",
-                        verdict="blocked"))
-                tools = BrowserTools(page, gate=self._gate,
-                                     screenshots_dir=root / "screenshots",
-                                     run_id=self.run_id, vault=vault,
-                                     llm=self._llm)
-                if session.provider_note:
-                    self.trace.event("INIT", session.provider_note)
-                for sup in job.suppliers:
-                    try:
-                        offer = self._process_supplier(tools, sup)
-                        offers.append(offer)
+                                trace_dir=root / "traces",
+                                record_video_dir=video_dir) as session:
+                try:
+                    page = session.page
+                    install_network_block(
+                        session.context, job.safety.allow_domains,
+                        lambda kind, url, method: self._gate.note(
+                            "network_block", url, method,
+                            result=f"{kind} request aborted (B17/B19)",
+                            verdict="blocked"))
+                    tools = BrowserTools(page, gate=self._gate,
+                                         screenshots_dir=root / "screenshots",
+                                         run_id=self.run_id, vault=vault,
+                                         llm=self._llm)
+                    if session.provider_note:
+                        self.trace.event("INIT", session.provider_note)
+                    for sup in job.suppliers:
+                        try:
+                            offer = self._process_supplier(tools, sup)
+                            offers.append(offer)
+                            self.trace.event(
+                                "EXTRACT",
+                                f"{sup.name}: price "
+                                f"{offer.unit_price.amount if offer.unit_price else '?'} "
+                                f"{offer.unit_price.currency if offer.unit_price else ''}, "
+                                f"shipping {offer.shipping.amount if offer.shipping else '?'}, "
+                                f"stock {offer.stock}, delivery {offer.delivery_days}d")
+                        except KillSwitchError:
+                            raise
+                        except LocatorFailed as exc:
+                            failures[sup.name] = f"locator failed: {exc}"
+                            self._record_drift(sup, exc)
+                            self.trace.event(
+                                "NAVIGATE",
+                                f"{sup.name}: FAILED - locator failed: {exc}")
+                        except Exception as exc:
+                            # Failure isolation: ANY other per-supplier
+                            # failure (shop down, timeout, budget, gate
+                            # denial) is recorded and the run continues.
+                            failures[sup.name] = f"{type(exc).__name__}: {exc}"
+                            self.trace.event(
+                                "NAVIGATE",
+                                f"{sup.name}: FAILED - "
+                                f"{type(exc).__name__}: {exc}")
+                        # Stream what we have so far to the dashboard.
+                        partial = compare(
+                            offers, failures, quantity=job.quantity,
+                            min_stock=job.criteria.min_stock,
+                            max_delivery_days=job.criteria.max_delivery_days,
+                            rank_by=job.criteria.rank_by)
+                        self._live(tools, partial)
+                    self._gate.state = "COMPARE"
+                    comparison = compare(
+                        offers, failures, quantity=job.quantity,
+                        min_stock=job.criteria.min_stock,
+                        max_delivery_days=job.criteria.max_delivery_days,
+                        rank_by=job.criteria.rank_by)
+                    for flag in comparison.flags:
+                        self.trace.finding("price-sanity", "compare", flag)
+                    if not offers:
+                        outcome = "FAILED_SAFE"
+                        detail = ("all suppliers failed: "
+                                  + "; ".join(f"{k} - {v}" for k, v
+                                              in failures.items()))
+                        self.trace.event("FAILED_SAFE", detail)
+                    elif comparison.needs_human_reason or comparison.winner is None:
+                        outcome = "NEEDS_HUMAN"
+                        detail = comparison.needs_human_reason or "no winner"
+                        self.trace.event("COMPARE", f"needs-human: {detail}")
+                    else:
+                        winner_sup = next(s for s in job.suppliers
+                                          if s.name == comparison.winner.supplier)
                         self.trace.event(
-                            "EXTRACT",
-                            f"{sup.name}: price "
-                            f"{offer.unit_price.amount if offer.unit_price else '?'} "
-                            f"{offer.unit_price.currency if offer.unit_price else ''}, "
-                            f"shipping {offer.shipping.amount if offer.shipping else '?'}, "
-                            f"stock {offer.stock}, delivery {offer.delivery_days}d")
-                    except SupplierFailed as exc:
-                        failures[sup.name] = exc.reason
-                        self.trace.event("NAVIGATE",
-                                         f"{sup.name}: FAILED - {exc.reason}")
-                    self._live(tools)
-                self._gate.state = "COMPARE"
-                comparison = compare(
-                    offers, failures, quantity=job.quantity,
-                    min_stock=job.criteria.min_stock,
-                    max_delivery_days=job.criteria.max_delivery_days)
-                for flag in comparison.flags:
-                    self.trace.finding("price-sanity", "compare", flag)
-                if comparison.needs_human_reason or comparison.winner is None:
-                    outcome = "NEEDS_HUMAN"
-                    detail = comparison.needs_human_reason or "no winner"
-                    self.trace.event("COMPARE", f"needs-human: {detail}")
-                else:
-                    winner_sup = next(s for s in job.suppliers
-                                      if s.name == comparison.winner.supplier)
-                    self.trace.event(
-                        "COMPARE",
-                        f"winner: {winner_sup.name} at "
-                        f"{comparison.winner.landed_per_unit:.2f}/unit landed")
+                            "COMPARE",
+                            f"winner: {winner_sup.name} at "
+                            f"{fmt_money(comparison.winner.landed_per_unit)}/unit landed")
+                        self._live(tools, comparison)
+                        try:
+                            self._fill_and_verify_cart(
+                                tools, winner_sup, comparison.winner.offer)
+                        except CheckoutReached:
+                            self._gate.state = "AWAIT_APPROVAL"
+                            report_mod.write_approval(
+                                root / "approvals", run_id=self.run_id,
+                                job_name=job.job, product=job.product,
+                                quantity=job.quantity, comparison=comparison,
+                                cart_lines=getattr(self, "_cart_lines", []),
+                                winner_shot=tools.last_shot)
+                            outcome = "AWAIT_APPROVAL"
+                            detail = (f"stopped at checkout on {winner_sup.name}; "
+                                      "approval item written; NOT PAID")
+                            self.trace.event("AWAIT_APPROVAL", detail)
+                        except CartMismatch as exc:
+                            outcome = "NEEDS_HUMAN"
+                            detail = str(exc)
+                            self.trace.event("NEEDS_HUMAN", detail)
+                        except CheckoutNotRecognised as exc:
+                            self._gate.state = "AWAIT_APPROVAL"
+                            report_mod.write_approval(
+                                root / "approvals", run_id=self.run_id,
+                                job_name=job.job, product=job.product,
+                                quantity=job.quantity, comparison=comparison,
+                                cart_lines=exc.cart_lines,
+                                winner_shot=tools.last_shot,
+                                note=("Cart verified, but the checkout page "
+                                      "was not recognised; stopped for "
+                                      "human review. NOT PAID."))
+                            outcome = "NEEDS_HUMAN"
+                            detail = str(exc)
+                            self.trace.event("NEEDS_HUMAN", detail)
                     self._live(tools, comparison)
-                    try:
-                        lines = self._fill_and_verify_cart(
-                            tools, winner_sup, comparison.winner.offer)
-                    except CheckoutReached:
-                        self._gate.state = "AWAIT_APPROVAL"
-                        report_mod.write_approval(
-                            root / "approvals", run_id=self.run_id,
-                            job_name=job.job, product=job.product,
-                            quantity=job.quantity, comparison=comparison,
-                            cart_lines=getattr(self, "_cart_lines", []),
-                            winner_shot=tools.last_shot)
-                        outcome = "AWAIT_APPROVAL"
-                        detail = (f"stopped at checkout on {winner_sup.name}; "
-                                  "approval item written; NOT PAID")
-                        self.trace.event("AWAIT_APPROVAL", detail)
-                self._live(tools, comparison)
+                finally:
+                    # B4: the Playwright trace is actually saved, per run.
+                    trace_zip = root / "traces" / f"{self.run_id}.zip"
+                    session.stop_tracing(trace_zip)
+                    if trace_zip.exists():
+                        self.trace.event(
+                            "INIT", f"playwright trace saved: "
+                                    f"traces/{self.run_id}.zip")
         except KillSwitchError:
             outcome = "HALTED"
             detail = "kill switch engaged; partial trace saved (B21)"

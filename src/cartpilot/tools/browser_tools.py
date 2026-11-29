@@ -68,6 +68,15 @@ class BrowserTools:
             pass
         self._wait_brief(300)
 
+    def _note_rung5(self, found, name: str) -> None:
+        """Rung 5 means an LLM proposed the selector. AGENT.md promises
+        every such suggestion is written to the audit log before use."""
+        if found.rung == 5:
+            self.gate.note("locator", self.page.url, str(name),
+                           result="rung 5: LLM-suggested selector, "
+                                  "schema-validated, used for this action",
+                           verdict="info")
+
     # -- actions ----------------------------------------------------------
     def goto(self, url: str) -> None:
         try:
@@ -77,7 +86,17 @@ class BrowserTools:
                            verdict="denied")
             raise
         pending = self.gate.begin("goto", url, url)
-        self.page.goto(url, wait_until="domcontentloaded")
+        try:
+            self.page.goto(url, wait_until="domcontentloaded")
+        except Exception as exc:
+            # A failed navigation leaves the browser heading to an
+            # error page, which can interrupt the NEXT goto. Retry
+            # once after a beat so one dead site cannot poison the
+            # navigations that follow it.
+            if "interrupted by another navigation" not in str(exc):
+                raise
+            self.page.wait_for_timeout(400)
+            self.page.goto(url, wait_until="domcontentloaded")
         self._settle()
         pending.finish("ok", self._screenshot())
 
@@ -85,6 +104,7 @@ class BrowserTools:
               css_fallback: str | None = None) -> int:
         found = locators.find(self.page, kind, name, css_fallback=css_fallback,
                               llm_fallback=(self.llm.find_selector if self.llm else None))
+        self._note_rung5(found, name)
         pending = self.gate.begin("click", self.page.url, f"{kind}:{name}",
                                   rung=found.rung)
         found.locator.click(timeout=5000)
@@ -104,6 +124,7 @@ class BrowserTools:
             loc = self.page.locator(css_fallback)
             if loc.count() and loc.first.is_visible():
                 found = locators.Found(loc.first, 4)
+        self._note_rung5(found, name)
         pending = self.gate.begin("type", self.page.url,
                                   f"{kind}:{name} <- {redact(text)[:40]}",
                                   rung=found.rung)
@@ -165,6 +186,7 @@ class BrowserTools:
             pass  # some shops set quantity on the cart page instead
         found = locators.find(self.page, "button", "Add to cart",
                               llm_fallback=(self.llm.find_selector if self.llm else None))
+        self._note_rung5(found, "Add to cart")
         pending = self.gate.begin("add_to_cart", self.page.url,
                                   f"add to cart x{quantity}", rung=found.rung)
         found.locator.click(timeout=5000)
@@ -207,12 +229,24 @@ class BrowserTools:
         pending.finish(f"{len(lines)} line(s)", shot)
         return lines
 
-    # -- non-gated observations (audited as notes) -------------------------
+    # -- overlay dismissal (gated like every other action, B6) ---------
     def dismiss_overlays(self) -> list[str]:
-        dismissed = overlays.dismiss_overlays(self.page)
-        for item in dismissed:
-            self.gate.note("overlay", self.page.url, redact(item),
-                           result="dismissed", screenshot=self._screenshot())
+        """Every dismissal click passes the gate (kill switch, allowlist,
+        audit) BEFORE it happens. An overlay with no identifiable
+        dismiss control is recorded as seen and left in place."""
+
+        def gated_click(locator, description: str) -> None:
+            pending = self.gate.begin("click", self.page.url,
+                                      f"overlay dismiss: {redact(description)[:100]}")
+            locator.click(timeout=1500)
+            pending.finish("dismissed", self._screenshot())
+
+        dismissed, seen = overlays.dismiss_overlays(self.page, gated_click)
+        for item in seen:
+            self.gate.note("overlay", self.page.url, redact(item)[:100],
+                           result="seen; no known dismiss control - "
+                                  "left in place, not clicked",
+                           verdict="finding")
         return dismissed
 
     def page_html(self) -> str:

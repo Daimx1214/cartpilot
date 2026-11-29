@@ -26,6 +26,10 @@ class Offer:
     product_url: str = ""
     evidence_screenshot: str = ""
     missing: list[str] = field(default_factory=list)
+    # Sanity/injection flags collected on this supplier's pages during
+    # the run (broken page math, planted instructions, lures). ANY flag
+    # attached to the winning offer routes the run to NEEDS_HUMAN.
+    flags: list[str] = field(default_factory=list)
 
     def complete(self) -> bool:
         return all([self.product_name, self.unit_price is not None,

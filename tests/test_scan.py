@@ -51,3 +51,26 @@ def test_parse_money_variants():
 def test_currency_conversion():
     assert parse_money("€10.00").to_usd() == 10.8
     assert parse_money("$10.00").to_usd() == 10.0
+
+
+def test_parse_money_comma_decimal_and_thousands():
+    m = parse_money("€3,40")
+    assert (m.amount, m.currency) == (3.40, "EUR")
+    assert parse_money("$1,234.56").amount == 1234.56
+    assert parse_money("€1.234,56").amount == 1234.56
+
+
+def test_fmt_money_rounds_half_up():
+    from cartpilot.extract.normalise import fmt_money
+    assert fmt_money(4.125) == "4.13"   # never banker's 4.12
+    assert fmt_money(82.5) == "82.50"
+    assert fmt_money(5.1) == "5.10"
+
+
+def test_eur_display_round_trips_at_the_one_rate():
+    """The shops display EUR by dividing at the agent's documented
+    1 EUR = 1.08 USD rate, so a displayed price converts back to the
+    same USD amount (within a cent)."""
+    from sandbox_shops.common import money as shop_money
+    assert shop_money(3.40, "EUR") == "€3.15"
+    assert abs(parse_money(shop_money(3.40, "EUR")).to_usd() - 3.40) < 0.01

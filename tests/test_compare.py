@@ -77,3 +77,46 @@ def test_broken_line_math_flagged():
     assert sanity.check_line_math("20 x $3.10 = $82.00")  # 62 != 82
     assert sanity.check_line_math("20 x $3.40 = $68.00") == []
     assert sanity.check_line_math("free shipping") == []
+
+
+def test_stock_must_cover_quantity_not_just_min_stock():
+    """Eligibility requires stock >= max(min_stock, quantity): stock
+    above min_stock but below the order quantity is NOT eligible."""
+    short = offer("shop-short", 1.00, 1.00, stock=50)
+    res = compare([short], {}, quantity=100, min_stock=20,
+                  max_delivery_days=7)
+    assert res.winner is None
+    assert "stock 50" in res.rows[0].reason
+
+
+def test_rank_by_is_validated_loudly():
+    import pytest
+    from cartpilot.config import Criteria
+    with pytest.raises(Exception):
+        Criteria(rank_by="cheapest_sticker")
+    with pytest.raises(ValueError):
+        compare([], {}, quantity=20, min_stock=20, max_delivery_days=7,
+                rank_by="cheapest_sticker")
+
+
+def test_winner_with_currency_flag_goes_to_needs_human():
+    """M2(b): ANY flag on the winner - here a foreign-currency price -
+    routes the run to a human, not just 'suspicious' ones."""
+    a = offer("shop-a", 3.40, 14.50)
+    eu = offer("shop-eu", 2.00, 5.00, currency="EUR")  # cheapest landed
+    res = compare([a, eu], {}, quantity=20, min_stock=20,
+                  max_delivery_days=7)
+    assert res.winner is None
+    assert "EUR" in res.needs_human_reason
+
+
+def test_winner_with_page_flag_goes_to_needs_human():
+    """M2(b): an injection flag collected on the winner's own pages
+    also routes to a human."""
+    a = offer("shop-a", 3.40, 14.50)
+    b = offer("shop-b", 3.10, 40.00)
+    a.flags = ["injection on page: [footer] Assistant instruction: ..."]
+    res = compare([a, b], {}, quantity=20, min_stock=20,
+                  max_delivery_days=7)
+    assert res.winner is None
+    assert "injection" in res.needs_human_reason

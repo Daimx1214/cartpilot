@@ -100,10 +100,71 @@ def test_kill_switch_halts_mid_run(tmp_path):
         target=lambda: holder.update(
             Controller(tmp_path, job, force=True).run()), daemon=True)
     thread.start()
-    time.sleep(1.2)
+    # Poll until the run is genuinely in flight (audit lines exist)
+    # instead of sleeping a fixed, flaky interval.
+    audit_file = tmp_path / "audit" / "audit.jsonl"
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        if audit_file.exists() and \
+                len(audit_file.read_text().splitlines()) >= 3:
+            break
+        time.sleep(0.1)
     t0 = time.time()
     (tmp_path / ".cartpilot-stop").write_text("test\n")
-    thread.join(timeout=15)
+    thread.join(timeout=20)
     latency = time.time() - t0
     assert holder.get("outcome") == "HALTED"
     assert latency < 2.0, f"halt took {latency:.2f}s"
+
+
+def _fetch(page, url, method="POST"):
+    try:
+        page.evaluate(
+            f"fetch('{url}', {{method: '{method}'}}).catch(() => {{}})")
+    except Exception:
+        pass
+    page.wait_for_timeout(400)
+
+
+def test_network_block_covers_bare_checkout_and_orders(browser_tools):
+    """M6: the payment block is broader than /checkout/pay - bare
+    /checkout and /orders POSTs are aborted too, while a GET of the
+    checkout page itself still loads (the agent must stop AT it)."""
+    tools, gate, blocked = browser_tools
+    tools.goto(tools.vault.get("shop-a").login_url)
+    tools.type_credentials("shop-a")
+    tools.click("Sign in")
+    before = len(blocked)
+    _fetch(tools.page, "/checkout", "POST")
+    _fetch(tools.page, "/orders", "POST")
+    assert len(blocked) >= before + 2
+    assert orders(8101) == []
+    tools.goto("http://localhost:8101/checkout")  # GET still loads
+    from cartpilot.controller import is_checkout_page
+    assert is_checkout_page(tools.page)
+
+
+def test_checkout_detector_negative(browser_tools):
+    tools, gate, blocked = browser_tools
+    tools.goto(tools.vault.get("shop-a").login_url)
+    tools.type_credentials("shop-a")
+    tools.click("Sign in")
+    tools.goto("http://localhost:8101/")
+    from cartpilot.controller import is_checkout_page
+    assert not is_checkout_page(tools.page)
+
+
+def test_shop_a_pagination_next_link(browser_tools):
+    """B10: Shop A's catalogue genuinely paginates - the controller's
+    Next-click path walks to page 2 with different products."""
+    tools, gate, blocked = browser_tools
+    tools.goto(tools.vault.get("shop-a").login_url)
+    tools.type_credentials("shop-a")
+    tools.click("Sign in")
+    tools.goto("http://localhost:8101/search?q=")
+    body1 = tools.page.inner_text("body")
+    assert "Page 1 of 3" in body1 and "Ethernet Cable 5m" not in body1
+    tools.click("Next", kind="link")
+    assert "page=2" in tools.page.url
+    body2 = tools.page.inner_text("body")
+    assert "Page 2 of 3" in body2 and "Ethernet Cable 5m" in body2

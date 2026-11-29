@@ -5,9 +5,9 @@ form where a logged-in page should be, a redirect to /login, or a 401
 means the session died; the controller re-authenticates ONCE, then stops
 that supplier cleanly.
 
-B9: the loop guard hashes (URL + visible text). The same state three
-times means the agent is walking in a circle - stop collecting and say
-so. Drift (an expected anchor missing) is recorded with the visible text
+B9: the loop guard hashes (URL + DOM). The same state three times
+means the agent is walking in a circle - stop collecting and say so.
+Drift (an expected anchor missing) is recorded with the visible text
 so the report shows what the page actually looked like.
 """
 from __future__ import annotations
@@ -30,11 +30,15 @@ def session_expired(page) -> bool:
 
 
 def dom_state(page) -> str:
+    """Hash of URL + DOM (the page's HTML), per the spec's B9 wording.
+    Whitespace is collapsed so trivial reflows do not look like drift,
+    but any real DOM change - a renamed button, a moved price - is a
+    different state."""
     try:
-        text = page.inner_text("body")
+        html = page.content()
     except Exception:
-        text = ""
-    normalised = " ".join(text.split()).lower()
+        html = ""
+    normalised = " ".join((html or "").split()).lower()
     return hashlib.sha256(f"{page.url}|{normalised}".encode()).hexdigest()[:16]
 
 

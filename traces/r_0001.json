@@ -33,7 +33,7 @@
     },
     {
       "state": "COMPARE",
-      "text": "winner: shop-a at 4.12/unit landed"
+      "text": "winner: shop-a at 4.13/unit landed"
     },
     {
       "state": "ACT",
@@ -46,6 +46,10 @@
     {
       "state": "AWAIT_APPROVAL",
       "text": "stopped at checkout on shop-a; approval item written; NOT PAID"
+    },
+    {
+      "state": "INIT",
+      "text": "playwright trace saved: traces/r_0001.zip"
     }
   ],
   "findings": [

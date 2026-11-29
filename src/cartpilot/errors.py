@@ -33,3 +33,22 @@ class NeedsHuman(CartPilotError):
 
 class CheckoutReached(CartPilotError):
     """The agent arrived at the checkout line. This is the designed stop."""
+
+
+class CartMismatch(NeedsHuman):
+    """The re-read cart does not match the job (name, quantity or unit
+    price on any line, or unexpected extra lines). Recorded, never
+    silently retried: the run ends NEEDS_HUMAN."""
+
+
+class CheckoutNotRecognised(CartPilotError):
+    """The cart verified, but the checkout page could not be recognised.
+    The verified work is parked in an approval item for a human instead
+    of being thrown away as a failure."""
+
+    def __init__(self, supplier: str, cart_lines: list[dict]):
+        super().__init__(
+            f"checkout page on {supplier} not recognised after a "
+            "verified cart fill")
+        self.supplier = supplier
+        self.cart_lines = cart_lines

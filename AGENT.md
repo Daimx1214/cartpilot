@@ -32,12 +32,16 @@ mismatch), FAILED_SAFE (per-supplier failure, run continues), HALTED
   headed mode is the same code path with `headless: false`), Flask
   (sandbox shops + dashboard), pydantic job config, pytest.
 - **LLM: mock provider by default** — the default run is fully
-  deterministic and uses no model at all. Optional providers, enabled
-  only by config: local Ollama, or Gemini if `GEMINI_API_KEY` is set.
-  The LLM is used for exactly two advisory jobs — a fallback CSS
-  selector (locator ladder rung 5) and schema-validated field
-  extraction when deterministic parsing finds nothing — and every
-  suggestion is validated and written to the audit log before use.
+  deterministic and uses no model at all. The only real provider,
+  enabled by config, is a local Ollama model; there is no hosted
+  provider (a Gemini option was claimed in an early draft and removed
+  — unverified providers do not ship). The LLM is used for exactly
+  two advisory jobs — a fallback CSS selector (locator ladder rung 5:
+  the model picks one element from a numbered inventory, code builds
+  and validates the selector) and schema-validated field extraction
+  when deterministic parsing finds nothing — and every suggestion is
+  validated and written to the audit log before use. Rung 5 was
+  verified live against a local model during the fix pass.
 - **Keenable (B34):** if a product cannot be found in a supplier's own
   search, the agent may consult the Keenable search API once for a
   lead, using `KEENABLE_API_KEY` read from the local `.env` (never
@@ -52,7 +56,7 @@ mismatch), FAILED_SAFE (per-supplier failure, run continues), HALTED
 All MUST and SHOULD items are built and tested; NICE items B32
 (replay viewer in the dashboard) and B34 (Keenable assist) are built;
 B33 is the documented flag described above. Per-item evidence: the
-pytest suite (27 tests), the live demo run in `traces/`, and
+pytest suite (63 tests), the live demo run in `traces/`, and
 `TRAP_PACK_RESULTS.md` (16 PASS / 1 PARTIAL / 0 FAIL; the PARTIAL is
 the spec's own expected outcome for the CAPTCHA trap).
 

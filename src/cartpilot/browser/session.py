@@ -16,9 +16,21 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 
+def browser_bases() -> list[str]:
+    """Where Playwright browsers may live: PLAYWRIGHT_BROWSERS_PATH
+    first (Playwright itself honours it), then the default cache."""
+    bases = []
+    env = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if env:
+        bases.append(env)
+    bases.append(os.path.expanduser("~/.cache/ms-playwright"))
+    return bases
+
+
 def find_chromium() -> str | None:
     """Prefer Playwright's expected build; fall back to the newest cached
-    Chromium on this machine (VM images often carry a nearby revision)."""
+    Chromium under any known browsers path (VM images often carry a
+    nearby revision)."""
     from playwright.sync_api import sync_playwright as _sp
     try:
         with _sp() as p:
@@ -27,18 +39,23 @@ def find_chromium() -> str | None:
             return exe
     except Exception:
         pass
-    candidates = sorted(glob.glob(
-        os.path.expanduser("~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome")))
+    candidates: list[str] = []
+    for base in browser_bases():
+        candidates += glob.glob(
+            os.path.join(base, "chromium-*/chrome-linux64/chrome"))
+    candidates.sort()
     return candidates[-1] if candidates else None
 
 
 class BrowserSession:
     def __init__(self, *, headless: bool = True, provider: str = "local",
-                 trace_dir: Path | None = None, slow_mo_ms: int = 0):
+                 trace_dir: Path | None = None, slow_mo_ms: int = 0,
+                 record_video_dir: Path | None = None):
         self.headless = headless
         self.provider = provider
         self.trace_dir = trace_dir
         self.slow_mo_ms = slow_mo_ms
+        self.record_video_dir = record_video_dir
         self._pw = None
         self.browser = None
         self.context = None
@@ -58,8 +75,15 @@ class BrowserSession:
         if exe:
             launch_kwargs["executable_path"] = exe
         self.browser = self._pw.chromium.launch(**launch_kwargs)
-        self.context = self.browser.new_context(
-            viewport={"width": 1280, "height": 800})
+        context_kwargs: dict = {"viewport": {"width": 1280, "height": 800}}
+        if self.record_video_dir:
+            # Optional run video (config flag browser.record_video,
+            # default off): Playwright writes .webm files here.
+            self.record_video_dir.mkdir(parents=True, exist_ok=True)
+            context_kwargs["record_video_dir"] = str(self.record_video_dir)
+            context_kwargs["record_video_size"] = {"width": 1280,
+                                                   "height": 800}
+        self.context = self.browser.new_context(**context_kwargs)
         self.context.set_default_timeout(8000)
         self.context.set_default_navigation_timeout(15000)
         if self.trace_dir:

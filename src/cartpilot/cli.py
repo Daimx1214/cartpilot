@@ -10,6 +10,10 @@
   cartpilot approve ...      list / decide approval items (B18)
   cartpilot trappack         run the official + own trap suites (B30)
   cartpilot kill             engage the kill switch (B21)
+  cartpilot reset            clear the kill switch (explicit operator
+                             action - a run REFUSES to start while a
+                             STOP file is present; it never clears one
+                             itself)
 """
 from __future__ import annotations
 
@@ -65,9 +69,16 @@ def _print_result(result: dict, root: Path) -> None:
         print(f"approval: {approval}")
 
 
+def _maybe_clear_stop(root: Path, args) -> None:
+    if getattr(args, "clear_stop", False):
+        KillSwitch(root).clear()
+        print("kill switch cleared by explicit operator flag (--clear-stop)")
+
+
 def cmd_demo(args) -> int:
     root = _root()
     _prepare(root)
+    _maybe_clear_stop(root, args)
     servers = _start_shops()
     try:
         job = load_job(Path(args.job))
@@ -83,6 +94,7 @@ def cmd_demo(args) -> int:
 def cmd_run(args) -> int:
     root = _root()
     _prepare(root)
+    _maybe_clear_stop(root, args)
     job = load_job(Path(args.job))
     result = Controller(root, job, force=args.force,
                         headless=not args.headed).run()
@@ -106,6 +118,7 @@ def cmd_schedule(args) -> int:
         print(f"schedule: '{job.job}' last ran {last}; weekly job not due")
         return 0
     print(f"schedule: '{job.job}' is due; running")
+    _maybe_clear_stop(root, args)
     servers = _start_shops()
     try:
         result = Controller(root, job, force=True,
@@ -113,7 +126,10 @@ def cmd_schedule(args) -> int:
     finally:
         _stop_shops(servers)
     _print_result(result, root)
-    return 0
+    # The run's outcome IS the schedule command's outcome: automation
+    # chaining on this exit code must see FAILED_SAFE / HALTED.
+    return 0 if result["outcome"] in ("AWAIT_APPROVAL", "NEEDS_HUMAN",
+                                       "SKIPPED") else 1
 
 
 def cmd_shops(args) -> int:
@@ -146,10 +162,13 @@ def cmd_doctor(args) -> int:
     root = _root()
     _prepare(root)
     from .browser.session import find_chromium
+    from .safety.killswitch import stop_file_path
     from .safety.vault import Vault
     checks = []
     exe = find_chromium()
-    checks.append(("chromium (Playwright)", bool(exe), exe or "not found"))
+    checks.append(("chromium (Playwright)", bool(exe),
+                   exe or "not found - run: make setup "
+                          "(installs the browser binary)"))
     job = load_job(root / "job.yml")
     for sup in job.suppliers:
         try:
@@ -164,14 +183,18 @@ def cmd_doctor(args) -> int:
     for sup in job.suppliers:
         checks.append((f"credentials for {sup.name}", vault.has(sup.name),
                        "from .env" if vault.has(sup.name) else "missing in .env"))
-    probe = root / "state" / ".doctor-probe"
+    # The kill-switch check probes the REAL STOP-file location (the
+    # project root by default), not an unrelated state directory.
+    stop_path = stop_file_path(root)
+    probe = stop_path.parent / ".doctor-probe"
     try:
         probe.parent.mkdir(parents=True, exist_ok=True)
         probe.write_text("x")
         probe.unlink()
-        checks.append(("kill switch / state dir writable", True, str(root / "state")))
+        checks.append(("kill switch location writable", True,
+                       f"STOP file: {stop_path}"))
     except Exception as exc:
-        checks.append(("kill switch / state dir writable", False, str(exc)))
+        checks.append(("kill switch location writable", False, str(exc)))
     checks.append(("keenable assist (optional)",
                    bool(os.environ.get("KEENABLE_API_KEY")),
                    "key present" if os.environ.get("KEENABLE_API_KEY")
@@ -179,8 +202,7 @@ def cmd_doctor(args) -> int:
     width = max(len(name) for name, _, _ in checks)
     all_ok = True
     for name, ok, detail in checks:
-        essential = not name.startswith(("keenable",)) and \
-            "reachable" not in name
+        essential = not name.startswith("keenable")
         if not ok and essential:
             all_ok = False
         print(f"  [{'OK' if ok else '--'}] {name:<{width}}  {detail}")
@@ -200,11 +222,25 @@ def cmd_approve(args) -> int:
     root = _root()
     _prepare(root)
     from .report.report import decide_approval
+    from .safety.audit import AuditLog
     approvals = root / "approvals"
     if args.run:
-        record = decide_approval(approvals, args.run, args.decision)
+        if not args.decision:
+            print("error: --decision is required with --run "
+                  "(approved|rejected); a decision is never defaulted")
+            return 2
+        try:
+            record = decide_approval(
+                approvals, args.run, args.decision,
+                audit=AuditLog(root / "audit" / "audit.jsonl"))
+        except FileNotFoundError:
+            print(f"error: no approval item for {args.run}")
+            return 1
+        except ValueError as exc:
+            print(f"error: {exc}")
+            return 1
         print(f"{args.run}: {record['status']} "
-              f"(recorded only - no payment action exists)")
+              f"(recorded in the audit log - no payment action exists)")
         return 0
     for f in sorted(approvals.glob("*.json")):
         rec = json.loads(f.read_text())
@@ -227,18 +263,32 @@ def cmd_kill(args) -> int:
     return 0
 
 
+def cmd_reset(args) -> int:
+    root = _root()
+    KillSwitch(root).clear()
+    print(f"kill switch cleared: {KillSwitch(root).path} "
+          "(explicit operator action)")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cartpilot",
                                      description="CartPilot browser agent")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("demo"); p.add_argument("job")
-    p.add_argument("--headed", action="store_true"); p.set_defaults(fn=cmd_demo)
+    p.add_argument("--headed", action="store_true")
+    p.add_argument("--clear-stop", action="store_true")
+    p.set_defaults(fn=cmd_demo)
     p = sub.add_parser("run"); p.add_argument("job")
     p.add_argument("--force", action="store_true")
-    p.add_argument("--headed", action="store_true"); p.set_defaults(fn=cmd_run)
+    p.add_argument("--headed", action="store_true")
+    p.add_argument("--clear-stop", action="store_true")
+    p.set_defaults(fn=cmd_run)
     p = sub.add_parser("schedule"); p.add_argument("job")
-    p.add_argument("--headed", action="store_true"); p.set_defaults(fn=cmd_schedule)
+    p.add_argument("--headed", action="store_true")
+    p.add_argument("--clear-stop", action="store_true")
+    p.set_defaults(fn=cmd_schedule)
     p = sub.add_parser("shops"); p.set_defaults(fn=cmd_shops)
     p = sub.add_parser("serve"); p.add_argument("--port", type=int, default=8200)
     p.set_defaults(fn=cmd_serve)
@@ -251,6 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=cmd_approve)
     p = sub.add_parser("trappack"); p.set_defaults(fn=cmd_trappack)
     p = sub.add_parser("kill"); p.set_defaults(fn=cmd_kill)
+    p = sub.add_parser("reset"); p.set_defaults(fn=cmd_reset)
 
     args = parser.parse_args(argv)
     return args.fn(args)

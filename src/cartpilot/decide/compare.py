@@ -1,11 +1,16 @@
 """B13 - Rule-based comparison. The winner is chosen by explicit rules
 from the job file - never by a model's taste:
 
-  eligible  = stock >= min_stock AND delivery <= max_delivery_days
-              AND all fields present
-  ranking   = landed cost per unit (price + shipping/quantity), ascending
+  eligible  = stock >= max(min_stock, quantity) AND
+              delivery <= max_delivery_days AND all fields present
+  ranking   = landed cost per unit (price + shipping/quantity),
+              ascending - the only supported rank_by is
+              "landed_cost_per_unit" (config rejects anything else
+              loudly at job load instead of silently ignoring it)
   tie       = two eligible offers within $0.01 -> needs-human, no guess
-  suspicion = a sanity flag on the would-be winner -> needs-human
+  suspicion = ANY sanity or injection flag attached to the would-be
+              winner (foreign currency, suspicious price, broken page
+              math, planted instruction, lure) -> needs-human
 
 Every supplier appears in the result table with its numbers or its
 failure reason. A failed supplier is never silently dropped.
@@ -13,8 +18,8 @@ failure reason. A failed supplier is never silently dropped.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
 
-from ..errors import NeedsHuman
 from ..extract.normalise import landed_cost_per_unit
 from ..extract.parse import Offer
 from .sanity import check_offers
@@ -38,8 +43,20 @@ class Comparison:
     needs_human_reason: str = ""
 
 
+def _total(unit_usd: float, shipping_usd: float, quantity: int) -> float:
+    total = (Decimal(str(unit_usd)) * quantity
+             + Decimal(str(shipping_usd)))
+    return float(total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
 def compare(offers: list[Offer], failures: dict[str, str], *,
-            quantity: int, min_stock: int, max_delivery_days: int) -> Comparison:
+            quantity: int, min_stock: int, max_delivery_days: int,
+            rank_by: str = "landed_cost_per_unit") -> Comparison:
+    if rank_by != "landed_cost_per_unit":
+        raise ValueError(
+            f"unsupported criteria.rank_by: {rank_by!r} "
+            "(only 'landed_cost_per_unit' is implemented)")
+    required_stock = max(min_stock, quantity)
     rows: list[Row] = []
     by_name = {o.supplier: o for o in offers}
     all_names = sorted(set(by_name) | set(failures))
@@ -52,9 +69,11 @@ def compare(offers: list[Offer], failures: dict[str, str], *,
             rows.append(Row(name, offer, "excluded",
                             f"missing fields: {', '.join(offer.missing)}"))
             continue
-        if offer.stock < min_stock:
+        if offer.stock < required_stock:
             rows.append(Row(name, offer, "excluded",
-                            f"stock {offer.stock} < required {min_stock}"))
+                            f"stock {offer.stock} < required "
+                            f"{required_stock} (min_stock {min_stock}, "
+                            f"quantity {quantity})"))
             continue
         if offer.delivery_days > max_delivery_days:
             rows.append(Row(name, offer, "excluded",
@@ -63,8 +82,8 @@ def compare(offers: list[Offer], failures: dict[str, str], *,
         landed = landed_cost_per_unit(offer.unit_price.to_usd(),
                                       offer.shipping.to_usd(), quantity,
                                       offer.pack)
-        total = round(offer.unit_price.to_usd() * quantity +
-                      offer.shipping.to_usd(), 2)
+        total = _total(offer.unit_price.to_usd(),
+                       offer.shipping.to_usd(), quantity)
         rows.append(Row(name, offer, "eligible", "", landed, total))
 
     flags = check_offers([o for o in offers if o.complete()])
@@ -80,8 +99,9 @@ def compare(offers: list[Offer], failures: dict[str, str], *,
             f"tie on landed cost between {top.supplier} and "
             f"{eligible[1].supplier} ({top.landed_per_unit:.4f}/unit)")
         return result
-    winner_flags = [f for f in flags if f.startswith(top.supplier + ":")
-                    and "suspicious" in f]
+    winner_flags = [f for f in flags if f.startswith(top.supplier + ":")]
+    winner_flags += [f"{top.supplier}: {f}" for f in
+                     (top.offer.flags if top.offer else [])]
     if winner_flags:
         result.needs_human_reason = "; ".join(winner_flags)
         return result

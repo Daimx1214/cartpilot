@@ -1,10 +1,12 @@
 PY ?= python3
-export PYTHONPATH := src:$(HOME)/.local/lib/python3.12/site-packages
+USER_SITE := $(shell $(PY) -c "import site; print(site.getusersitepackages())" 2>/dev/null)
+export PYTHONPATH := src:$(USER_SITE)
 
 .PHONY: setup demo test shops run doctor audit trappack clean-stop
 
 setup:
 	$(PY) -m pip install --user --break-system-packages -q playwright flask pyyaml pydantic httpx pytest
+	$(PY) -m playwright install chromium
 	@test -f .env || cp .env.example .env
 	@echo "setup done. Try: make demo"
 
@@ -33,4 +35,4 @@ trappack:
 	$(PY) -m cartpilot.cli trappack
 
 clean-stop:
-	rm -f .cartpilot-stop
+	$(PY) -m cartpilot.cli reset

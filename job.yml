@@ -22,7 +22,9 @@ safety:
   allow_actions: [goto, click, type, select, scroll, screenshot, extract, add_to_cart]
   stop_at: checkout   # approval required; payment does not exist as a tool
 llm:
-  provider: mock      # mock | local | hosted - core path is deterministic
+  provider: mock      # mock | local (Ollama) - core path is deterministic;
+                      # there is no hosted provider (see AGENT.md)
 browser:
   provider: local     # local (Playwright) | solari (documented option, B33)
   headless: true
+  record_video: false # optional run video (.webm) under state/videos/

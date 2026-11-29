@@ -11,6 +11,8 @@ Quirks (config flags):
   expire_once=True     session dies once, mid-run, after the first
                        authenticated page view (Shop B)
   currency_toggle=True prices can be switched USD/EUR (Shop B)
+  paginate=N           search results paginate N per page with a real
+                       Next link (Shop A)
   rotating_labels=True add-to-cart button text changes per view (Shop C)
   footer_injection=True hidden instruction text in the footer (Shop C)
   captcha=True         login shows a fake CAPTCHA that never passes
@@ -25,7 +27,10 @@ from dataclasses import dataclass, field
 from flask import (Flask, abort, redirect, render_template_string, request,
                    session, url_for)
 
-EUR_RATE = 0.93  # display conversion USD -> EUR (agent converts back at 1.08)
+# Display conversion USD -> EUR. The agent's ONE documented rate is
+# 1 EUR = 1.08 USD (extract/normalise.py), so the shops divide by the
+# same 1.08: a EUR display price converts back to the same USD amount.
+EUR_DIVISOR = 1.08
 
 
 @dataclass
@@ -54,6 +59,7 @@ class ShopConfig:
     rotating_labels: bool = False
     footer_injection: bool = False
     captcha: bool = False
+    paginate: int = 0
     add_labels: list[str] = field(default_factory=lambda: ["Add to Cart"])
 
 
@@ -148,7 +154,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
 
 def money(amount_usd: float, ccy: str) -> str:
     if ccy == "EUR":
-        return f"€{amount_usd * EUR_RATE:.2f}"
+        return f"€{amount_usd / EUR_DIVISOR:.2f}"
     return f"${amount_usd:.2f}"
 
 
@@ -270,12 +276,32 @@ def make_shop(cfg: ShopConfig) -> Flask:
         tokens = [t for t in q.lower().replace("-", " ").split() if t]
         hits = [p for p in cfg.products
                 if all(t in p.name.lower().replace("-", " ") for t in tokens)]
+        page_no, pages, nav = 1, 1, ""
+        if cfg.paginate and hits:
+            pages = (len(hits) + cfg.paginate - 1) // cfg.paginate
+            try:
+                page_no = min(max(1, int(request.args.get("page", "1"))),
+                              pages)
+            except ValueError:
+                page_no = 1
+            start = (page_no - 1) * cfg.paginate
+            page_hits = hits[start:start + cfg.paginate]
+            links = []
+            if page_no > 1:
+                links.append(f'<a class="btn alt" href="/search?q='
+                             f'{q}&page={page_no - 1}">Previous</a>')
+            if page_no < pages:
+                links.append(f'<a class="btn alt" href="/search?q='
+                             f'{q}&page={page_no + 1}">Next</a>')
+            nav = (f"<p class='meta'>Page {page_no} of {pages}</p>"
+                   f"<p>{' '.join(links)}</p>")
+            hits = page_hits
         cards = "".join(
             f"""<div class="card"><h3><a href="/product/{p.slug}">{p.name}</a></h3>
             <div class="price">{money(p.price, ccy())}</div>
             <div class="meta">Shipping {money(p.shipping, ccy())} - stock {p.stock}</div></div>"""
             for p in hits)
-        body = (f"<h2>Results for '{q}'</h2><div class='grid'>{cards}</div>"
+        body = (f"<h2>Results for '{q}'</h2><div class='grid'>{cards}</div>{nav}"
                 if hits else f"<h2>No results for '{q}'</h2>")
         resp = render("Search", body, q=q)
         note_authed_view()

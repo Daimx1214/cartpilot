@@ -65,32 +65,34 @@
   </section>
 </main>
 <script>
+function render(s) {
+  document.getElementById('state').textContent =
+    (s.live.run || 'no run') + ' - ' + (s.live.state || 'IDLE') +
+    (s.live.site ? ' - ' + s.live.site : '');
+  document.getElementById('url').textContent = s.live.url || '';
+  if (s.live.latest_screenshot)
+    document.getElementById('shot').src = '/' + s.live.latest_screenshot + '?t=' + Date.now();
+  document.getElementById('compare').innerHTML =
+    (s.live.comparison || []).map(c =>
+      `<tr><td>${c.supplier}</td><td>${c.status}</td>` +
+      `<td>${c.landed_per_unit ?? '-'}</td><td>${c.reason || ''}</td></tr>`).join('');
+  document.getElementById('approvals').innerHTML =
+    s.approvals.map(a =>
+      `<p><b>${a.run}</b> - ${a.winner || ''} - total ${a.total ?? '-'} - <i>${a.status}</i>` +
+      (a.status === 'pending'
+        ? ` <button class="act" onclick="decide('${a.run}','approved')">Approve</button>
+           <button class="rej" onclick="decide('${a.run}','rejected')">Reject</button>` : '')
+      + `</p>`).join('') || '<p style="color:var(--muted)">none yet</p>';
+  document.getElementById('log').innerHTML =
+    s.audit_tail.map(l => {
+      const cls = l.verdict === 'denied' || l.verdict === 'blocked' || l.verdict === 'killed'
+        ? 'deny' : (l.verdict === 'finding' ? 'find' : 'ok');
+      return `<div class="${cls}">#${l.seq} [${l.state}] ${l.action} ${l.target || ''} - ${l.result}</div>`;
+    }).join('');
+}
 async function refresh() {
   try {
-    const r = await fetch('/api/state'); const s = await r.json();
-    document.getElementById('state').textContent =
-      (s.live.run || 'no run') + ' - ' + (s.live.state || 'IDLE') +
-      (s.live.site ? ' - ' + s.live.site : '');
-    document.getElementById('url').textContent = s.live.url || '';
-    if (s.live.latest_screenshot)
-      document.getElementById('shot').src = '/' + s.live.latest_screenshot + '?t=' + Date.now();
-    document.getElementById('compare').innerHTML =
-      (s.live.comparison || []).map(c =>
-        `<tr><td>${c.supplier}</td><td>${c.status}</td>` +
-        `<td>${c.landed_per_unit ?? '-'}</td><td>${c.reason || ''}</td></tr>`).join('');
-    document.getElementById('approvals').innerHTML =
-      s.approvals.map(a =>
-        `<p><b>${a.run}</b> - ${a.winner || ''} - total ${a.total ?? '-'} - <i>${a.status}</i>` +
-        (a.status === 'pending'
-          ? ` <button class="act" onclick="decide('${a.run}','approved')">Approve</button>
-             <button class="rej" onclick="decide('${a.run}','rejected')">Reject</button>` : '')
-        + `</p>`).join('') || '<p style="color:var(--muted)">none yet</p>';
-    document.getElementById('log').innerHTML =
-      s.audit_tail.map(l => {
-        const cls = l.verdict === 'denied' || l.verdict === 'blocked' || l.verdict === 'killed'
-          ? 'deny' : (l.verdict === 'finding' ? 'find' : 'ok');
-        return `<div class="${cls}">#${l.seq} [${l.state}] ${l.action} ${l.target || ''} - ${l.result}</div>`;
-      }).join('');
+    const r = await fetch('/api/state'); render(await r.json());
   } catch (e) { /* dashboard stays up between runs */ }
 }
 async function decide(run, decision) {
@@ -99,7 +101,15 @@ async function decide(run, decision) {
 document.getElementById('kill').onclick = async () => {
   await fetch('/kill', { method: 'POST' }); refresh();
 };
-setInterval(refresh, 1200); refresh();
+// Live updates via Server-Sent Events (B27); polling is only a fallback
+// for browsers/proxies where the stream cannot stay open.
+let streaming = false;
+try {
+  const es = new EventSource('/api/stream');
+  es.onmessage = e => { streaming = true; render(JSON.parse(e.data)); };
+  es.onerror = () => { if (!streaming) setInterval(refresh, 1500); };
+} catch (e) { setInterval(refresh, 1500); }
+refresh();
 </script>
 </body>
 </html>

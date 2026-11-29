@@ -4,9 +4,11 @@ Installed on the browser context before any page loads:
 
 - Any request whose host is not allowlisted is aborted. This catches
   redirects, popups and off-screen exfiltration calls alike.
-- Any POST to a payment/confirm path is aborted on EVERY domain, so even
-  a completely fooled agent cannot complete an order. The money budget
-  is zero because the payment request cannot leave the browser.
+- Any state-changing request to a payment/confirm path is aborted on
+  EVERY domain, so even a completely fooled agent cannot complete an
+  order (see safety/allowlist.py for the exact pattern lists; GETs are
+  blocked only on explicit confirm-style paths, so a checkout page can
+  still be viewed - the agent stops there, it never confirms).
 
 Every block is reported through the callback so the gate can audit it.
 """
@@ -27,7 +29,7 @@ def install_network_block(context, allow_domains: list[str],
         if url.startswith(("data:", "blob:", "about:")):
             route.continue_()
             return
-        if request.method.upper() == "POST" and is_payment_url(url):
+        if is_payment_url(url, request.method):
             on_block("payment", url, request.method)
             route.abort()
             return

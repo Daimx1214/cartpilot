@@ -8,4 +8,3 @@ state/
 dist/
 build/
 trappack/_runs/
-trappack/official/_served/
