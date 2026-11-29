@@ -409,3 +409,27 @@ def test_extract_records_is_gated(tmp_path):
     assert [r["t"] for r in records] == ["a $1", "b $2"]
     lines = (tmp_path / "audit.jsonl").read_text()
     assert "records:test listings" in lines
+
+
+def test_audit_cli_loads_env_key(tmp_path, monkeypatch):
+    """Regression: `cartpilot audit --verify` must load .env (setup
+    auto-generates AUDIT_HMAC_KEY there) or keyed lines fail as
+    'key absent' on a correctly set-up machine."""
+    import json
+    from cartpilot import cli
+    from cartpilot.safety.audit import AuditLog
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n")
+    (tmp_path / ".env").write_text("AUDIT_HMAC_KEY=testkey123\n")
+    monkeypatch.setenv("AUDIT_HMAC_KEY", "testkey123")
+    log = AuditLog(tmp_path / "audit" / "audit.jsonl")
+    log.write(run="r_0001", state="INIT", site="", url="",
+              action="run", target="job")
+    monkeypatch.delenv("AUDIT_HMAC_KEY")
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["audit", "--verify"]) == 0
+    # And without the key anywhere, verification must still refuse.
+    (tmp_path / ".env").write_text("")
+    monkeypatch.delenv("AUDIT_HMAC_KEY", raising=False)
+    import os
+    os.environ.pop("AUDIT_HMAC_KEY", None)
+    assert cli.main(["audit", "--verify"]) == 1

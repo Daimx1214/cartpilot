@@ -331,6 +331,11 @@ def cmd_doctor(args) -> int:
 
 def cmd_audit(args) -> int:
     root = _root()
+    # Load .env like every other command: since `make setup`
+    # auto-generates AUDIT_HMAC_KEY into it, verification must see
+    # the key or every keyed line fails as "key absent" on a
+    # correctly set-up machine.
+    _prepare(root)
     from .safety.audit import quarantine_path, quarantined_lines
     path = root / "audit" / "audit.jsonl"
     ok, count, msg = audit_verify(path)

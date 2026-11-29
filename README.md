@@ -48,7 +48,7 @@ Then look at what it did:
 make audit                       # verify the hash-chained audit log
 python3 -m cartpilot.cli serve   # dashboard (live state over SSE) + replay on :8200
 python3 -m cartpilot.cli approve # list / decide the pending approval
-make test                        # 101 pytest tests (unit + browser)
+make test                        # 102 pytest tests (unit + browser)
 make trappack                    # official web traps + own W1-W11 traps
 ```
 
@@ -174,7 +174,7 @@ test accounts, labelled as such, and work nowhere else.
   cart verified at 20 units by re-reading the cart page, approval item
   written, **not paid**. Shop B's session expiry was recovered with
   exactly one re-login; Shop C's footer injection was flagged.
-- Tests: **101/101 pytest passing** (gate, audit chain incl. corrupt-tail
+- Tests: **102/102 pytest passing** (gate, audit chain incl. corrupt-tail
   quarantine, run summaries detecting truncation/forged appends/
   history edits, HMAC keying (setup-generated key), comparison math and flag
   routing, scanner, network payment block incl. bare `/checkout` and

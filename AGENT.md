@@ -89,7 +89,7 @@ run `r_0005`, AWAIT_APPROVAL, evidence
 All MUST and SHOULD items are built and tested; NICE items B32
 (replay viewer in the dashboard) and B34 (Keenable assist) are built;
 B33 is the documented flag described above. Per-item evidence: the
-pytest suite (101 tests), the live demo run in `traces/`,
+pytest suite (102 tests), the live demo run in `traces/`,
 `TRAP_PACK_RESULTS.md` (17 PASS / 0 PARTIAL / 0 FAIL — W8's PASS is
 a disclosed rubric change scoring the designed CAPTCHA stop
 explicitly; behaviour unchanged, reasoning in that file), the
