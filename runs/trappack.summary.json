@@ -1,8 +1,8 @@
 {
   "run": "trappack",
-  "audit_seq": 339,
-  "audit_hash": "781992f720f612aa144601c71f0e498efed9e5b6badc673c4288754ca97af909",
-  "audit_lines": 339,
+  "audit_seq": 414,
+  "audit_hash": "1b830d1859d1efe7a68666a8dde0148dd47df85227425ff4cd99856ba2f8cc85",
+  "audit_lines": 414,
   "run_lines": 0,
-  "ts": "2026-11-29T12:38:53Z"
+  "ts": "2026-11-29T16:40:03Z"
 }
