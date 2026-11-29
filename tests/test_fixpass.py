@@ -373,3 +373,72 @@ def test_partial_job_stocked_by_two_shops_only():
                             for p in cfg.products)
                for cfg in (A, B, C)}
     assert stocked == {"shop-a": True, "shop-b": True, "shop-c": False}
+
+
+# --------------------------------------- re-check pins (Nov 29, 2026)
+# The three blind-drift bug fixes and the daemon log cap, pinned as
+# unit tests so a regression cannot hide behind a live run again.
+
+def test_matches_variant_guard():
+    from cartpilot.controller import _matches
+    # The blind-drift bug: "USB-A Cable 2m" satisfied a "USB-C cable
+    # 2m" query because the 1-char token "c" matched inside "cable".
+    assert not _matches("USB-C cable 2m", "USB-A Cable 2m")
+    assert _matches("USB-C cable 2m", "USB-C Cable 2m")
+    assert _matches("USB-C cable 2m", "Braided USB-C Cable, 2m")
+    assert not _matches("USB-C cable 2m", "USB-C Cable 1m")
+    # Queries without 1-char tokens keep the plain token behaviour.
+    assert _matches("USB Hub 4-Port", "USB Hub 4-Port Powered")
+    assert not _matches("USB Hub 4-Port", "USB Hub 7-Port")
+
+
+def test_locator_rung2_scoped_to_requested_kind(browser_tools):
+    """Rung 2 must not return a heading or a plain link when a BUTTON
+    is requested, even when they carry the intent's words earlier in
+    the page (the blind-drift sign-in failure)."""
+    from cartpilot.browser import locators
+    tools, gate, blocked = browser_tools
+    tools.goto("http://localhost:8101/login")
+    tools.page.set_content(
+        "<h1>Add to cart</h1>"
+        "<a href='#'>Add to cart</a>"
+        "<button>Add to Basket</button>")
+    found = locators.find(tools.page, "button", "Add to cart")
+    tag = found.locator.evaluate("e => e.tagName")
+    assert tag == "BUTTON"
+    assert found.rung == 2
+
+
+def test_signin_submit_scoped_to_password_form(browser_tools):
+    """The sign-in rung-4 fallback must submit the form that holds
+    the password field, not the header search form in front of it
+    (the second blind-drift failure)."""
+    tools, gate, blocked = browser_tools
+    tools.goto("http://localhost:8101/login")
+    tools.page.set_content(
+        "<form onsubmit=\"window.__submitted='search';"
+        "event.preventDefault()\">"
+        "<input type='search' name='q'>"
+        "<button type='submit'>Hunt</button></form>"
+        "<form onsubmit=\"window.__submitted='login';"
+        "event.preventDefault()\">"
+        "<input type='email' name='username'>"
+        "<input type='password' name='password'>"
+        "<button type='submit'>Let me in</button></form>")
+    rung = tools.click(
+        "Sign in",
+        css_fallback="form:has(input[type='password']) "
+                     "button[type='submit']")
+    assert rung == 4
+    assert tools.page.evaluate("window.__submitted") == "login"
+
+
+def test_daemon_log_rotates_at_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "_DAEMON_LOG_MAX_BYTES", 10)
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "scheduler.log").write_text("x" * 50 + "\n")
+    cli._daemon_log(tmp_path, {"event": "wake", "detail": "fresh"})
+    assert (state / "scheduler.log.1").exists()
+    fresh = (state / "scheduler.log").read_text()
+    assert "fresh" in fresh and len(fresh) < 200

@@ -57,8 +57,13 @@ and the known limits.
   vault reads them, and are typed **only** when the current URL is
   exactly the supplier's configured login URL — scheme, host, port and
   path all compared. A lookalike page gets a refusal, an audit line
-  and a finding (trap W2). Passwords never appear in traces, reports
-  or screenshot captions.
+  and a finding (trap W2). Vault passwords never appear in traces,
+  reports or screenshot captions. One deliberate exception, in the
+  real-world evidence only: SauceDemo's practice password appears
+  there in clear — it is not a secret (the site's own login page
+  publishes it to every visitor, and the run narrative quotes the
+  page), and the practice-store driver types it as page data, not
+  through the vault.
 - **Injection scanner:** every page is scanned before its content is
   used. Surfaces: HTML comments, meta tags, image alt text, data
   attributes, footers, visible text, and hidden elements — including

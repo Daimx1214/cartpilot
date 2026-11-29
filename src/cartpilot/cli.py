@@ -148,10 +148,21 @@ def cmd_schedule(args) -> int:
                                        "SKIPPED") else 1
 
 
+_DAEMON_LOG_MAX_BYTES = 1_000_000
+
+
 def _daemon_log(root: Path, entry: dict) -> None:
     entry = {"ts": _now_iso(), **entry}
     log_path = root / "state" / "scheduler.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        # Size-capped rotation (one backup): a daemon that wakes every
+        # few minutes for months must not grow its log without bound.
+        if log_path.exists() and \
+                log_path.stat().st_size >= _DAEMON_LOG_MAX_BYTES:
+            log_path.replace(log_path.with_name("scheduler.log.1"))
+    except OSError:
+        pass
     with log_path.open("a") as fh:
         fh.write(json.dumps(entry) + "\n")
     print(f"daemon: {entry['event']} - "

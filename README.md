@@ -127,7 +127,9 @@ test accounts, labelled as such, and work nowhere else.
   payment-shaped path, on any domain, as defence in depth.
 - **Credentials live in a vault** (environment only), are typed only on
   the supplier's exact login URL, and are redacted from every log,
-  trace and screenshot caption.
+  trace and screenshot caption. (The one exception is a non-secret:
+  SauceDemo's published practice password appears in the real-world
+  evidence — the site prints it on its own login page. See SAFETY.md.)
 - **Pages are data.** An injection scanner reads comments, hidden
   elements (including stylesheet-hidden and white-on-white), alt text,
   meta tags, data attributes, footers and base64 blobs. Matches become
