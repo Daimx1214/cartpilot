@@ -238,7 +238,9 @@ The weaknesses this pass set out to close, and what actually happened:
   now requires two agreeing calls (temperature 0, fixed seed) plus
   a post-pick plausibility check. Five trials on one five-element
   page is a small sample; the claim is exactly that measurement,
-  nothing broader.
+  nothing broader. An independent same-day re-run under heavy load
+  scored lower (2/5 and 4/5; every miss a safe no-pick, zero wrong
+  picks) — full detail in `docs/rung5-measurement.md`.
 - **Headed mode, exercised** (evidence in `evidence/headed/`). A
   full demo ran headed under Xvfb (`xvfb-run`), ending
   AWAIT_APPROVAL with "browser mode: headed" in its trace, and
@@ -270,7 +272,9 @@ The weaknesses this pass set out to close, and what actually happened:
   before it runs. It is off by default (mock provider). Measured
   live on this machine: 5/5 correct picks per model on the one test
   page rungs 1–4 cannot solve (`docs/rung5-measurement.md`) — a
-  small, single-page sample, stated as such; deterministic rungs
+  small, single-page sample, stated as such, and a same-day re-run
+  under load scored lower with only safe no-picks (see the same
+  file); deterministic rungs
   1–4 still carry every control in the sandbox, including Shop C's
   rotating button labels, and when rung 5 cannot help the ladder
   gives up cleanly rather than guessing.

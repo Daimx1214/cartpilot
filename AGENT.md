@@ -53,7 +53,9 @@ idempotency).
   temperature 0, thinking disabled (Qwen3's default thinking mode
   collapsed its JSON answers to empty objects), two agreeing calls
   required, and a post-pick plausibility check. One page, five
-  trials: the claim is that measurement, nothing broader.
+  trials: the claim is that measurement, nothing broader — an
+  independent re-run under heavy load the same day scored 2/5 and
+  4/5, all misses safe no-picks (see `docs/rung5-measurement.md`).
   Deterministic rungs 1–4 carry every sandbox control.
 - **Keenable (B34):** if a product cannot be found in a supplier's own
   search, the agent may consult the Keenable search API once for a
