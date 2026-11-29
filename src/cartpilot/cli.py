@@ -161,14 +161,16 @@ def cmd_serve(args) -> int:
 def cmd_doctor(args) -> int:
     root = _root()
     _prepare(root)
-    from .browser.session import find_chromium
+    from .browser.session import chromium_status
     from .safety.killswitch import stop_file_path
     from .safety.vault import Vault
     checks = []
-    exe = find_chromium()
+    status = chromium_status()
+    exe = status["path"]
     checks.append(("chromium (Playwright)", bool(exe),
-                   exe or "not found - run: make setup "
-                          "(installs the browser binary)"))
+                   (f"{exe} ({status['note']})" if exe else
+                    "not found - run: make setup "
+                    "(installs the browser binary)")))
     job = load_job(root / "job.yml")
     for sup in job.suppliers:
         try:
@@ -213,8 +215,20 @@ def cmd_doctor(args) -> int:
 
 def cmd_audit(args) -> int:
     root = _root()
-    ok, count, msg = audit_verify(root / "audit" / "audit.jsonl")
+    from .safety.audit import quarantine_path, quarantined_lines
+    path = root / "audit" / "audit.jsonl"
+    ok, count, msg = audit_verify(path)
     print(f"audit chain {'OK' if ok else 'BROKEN'} - {count} lines, {msg}")
+    q = quarantined_lines(path)
+    if q:
+        # Quarantined lines are evidence of past corruption that a
+        # writer recovered from. Verification must surface them and
+        # fail - a recovered file is not a pristine file.
+        print(f"audit quarantine: {q} corrupt line(s) preserved in "
+              f"{quarantine_path(path).name} - past corruption was "
+              "quarantined on a previous open; verification FAILS on "
+              "this evidence")
+        return 1
     return 0 if ok else 1
 
 

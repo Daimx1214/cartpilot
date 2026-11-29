@@ -6,7 +6,8 @@ export PYTHONPATH := src:$(USER_SITE)
 
 setup:
 	$(PY) -m pip install --user --break-system-packages -q playwright flask pyyaml pydantic httpx pytest
-	$(PY) -m playwright install chromium
+	@$(PY) -m playwright install chromium || echo ">> 'playwright install chromium' failed (download/network) - checking for a usable cached Chromium instead"
+	$(PY) -c "from cartpilot.browser.session import require_usable_browser; require_usable_browser()"
 	@test -f .env || cp .env.example .env
 	@echo "setup done. Try: make demo"
 

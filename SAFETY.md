@@ -10,8 +10,9 @@ and the known limits.
 
 1. **Kill switch** — if engaged (`.cartpilot-stop` file in the project
    root, `cartpilot kill`, or the dashboard's kill button), the action
-   is audited as `killed` and the run halts. Measured halt latency in
-   the W11 trap run: 0.53–1.08 s (target < 2 s). A STOP file that is
+   is audited as `killed` and the run halts. Measured halt latency:
+   ≈0.5 s (0.53 s in the committed W11 trap run, 0.54 s in the
+   independent re-check; target < 2 s). A STOP file that is
    already present when a run *starts* makes the run refuse to start
    at all — it records a HALTED trace and audit line and contacts no
    supplier. A run never clears the switch itself; clearing is an
@@ -35,7 +36,8 @@ and the known limits.
 - **Network interceptor:** underneath the gate, a Playwright route
   handler aborts payment-shaped requests on **any** domain, and any
   request to a non-allowlisted host. Exactly what is blocked (the
-  pattern list lives in one place, `browser/network_block.py`):
+  pattern lists live in one place, `safety/allowlist.py`, and are
+  enforced by the interceptor in `browser/network_block.py`):
   any POST whose path contains `/checkout`, `/pay`, `/payment`,
   `/charge`, `/process-payment`, `/confirm`, `/orders` or `/order`;
   and GETs only on explicit confirm-style paths (`/checkout/confirm`,
@@ -89,10 +91,19 @@ and the known limits.
   is recorded against that supplier (with its drift snapshot where
   relevant) and the run continues with the remaining suppliers. Only
   if *every* supplier fails does the run end FAILED_SAFE.
-- **Run lock:** a lock file with the holder's PID prevents two runs
-  from sharing the audit log, STOP file and run-id sequence; a lock
-  whose owner is dead (or older than 30 minutes) is taken over, a
-  live one refuses the second run with a clear FAILED_SAFE record.
+- **Run lock:** a lock file prevents two runs from sharing the
+  audit log, STOP file and run-id sequence. The lock is created
+  atomically (O_CREAT|O_EXCL) with the holder's PID; a second run
+  refuses while the holder process is alive — however old the lock
+  is — and the refusal is recorded in both the trace and the audit
+  log as FAILED_SAFE. The holder refreshes the lock at every
+  supplier boundary (heartbeat), so a live long run is never taken
+  over. Takeover happens only when the holder process is dead (or
+  the file is unreadable), so a crashed run cannot brick the
+  schedule. Known blind spot: PID reuse — if a dead holder's PID
+  has been recycled by an unrelated process, a new run refuses
+  until that process exits or an operator deletes
+  `state/run.lock`.
 - **Overlay dismissal:** cookie banners and modals are dismissed
   through the same gate as every other action (kill-switch check,
   audit line). Only elements matching known dismiss patterns are
@@ -108,8 +119,10 @@ finding and every human approval decision, is one line in
 line breaks verification (covered by a tamper test). If the file's
 last line is corrupt (e.g. a crash mid-write), the writer quarantines
 that line verbatim to `audit.jsonl.quarantine` and resumes the chain
-from the last good line instead of crashing the run; `--verify`
-still reports the corruption.
+from the last good line instead of crashing the run. Verification
+also inspects the quarantine file: any quarantined corruption is
+reported by `--verify` and fails it — a recovered file is never
+silently treated as pristine.
 The dashboard (`cartpilot serve`) shows live run state, the approval
 queue, a replay viewer over the recorded screenshots and traces, and
 the kill button. Screenshots are taken after every gated action, so

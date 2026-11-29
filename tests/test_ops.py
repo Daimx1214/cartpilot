@@ -135,6 +135,30 @@ def test_audit_quarantines_corrupt_tail(tmp_path):
     assert ok and count == 3
 
 
+def test_audit_verify_reports_quarantined_corruption(tmp_path,
+                                                     monkeypatch, capsys):
+    """Verification always surfaces quarantined corruption: corrupt
+    the tail, let a later open (the run/approval path) quarantine it,
+    and `audit --verify` must then FAIL while naming the quarantine -
+    a recovered file is not a pristine file."""
+    root = _tmp_root(tmp_path, monkeypatch)
+    audit_dir = root / "audit"
+    audit_dir.mkdir()
+    path = audit_dir / "audit.jsonl"
+    audit = AuditLog(path)
+    audit.write(run="r", state="INIT", site="s", url="", action="goto")
+    with path.open("a") as fh:
+        fh.write('{"seq": 2, "ts": "truncated...\n')
+    AuditLog(path)  # any later open quarantines the corrupt tail
+    assert cli.main(["audit", "--verify"]) == 1
+    out = capsys.readouterr().out
+    assert "quarantine" in out.lower()
+    # The chain itself is intact - verify() says so, and still
+    # reports the quarantined lines alongside the result.
+    ok, count, msg = verify(path)
+    assert ok and count == 1 and "quarantined" in msg
+
+
 def test_keenable_statuses_are_distinct(monkeypatch):
     from cartpilot.tools.keenable import keenable_search
     monkeypatch.delenv("KEENABLE_API_KEY", raising=False)
@@ -192,6 +216,114 @@ def test_ollama_rung5_pick_is_schema_validated():
                          "testid": "add-btn"}) == "[data-testid='add-btn']"
     assert selector_for({"tag": "button", "text": "", "id": "",
                          "testid": ""}) is None
+
+
+def test_runlock_refuses_live_holder_regardless_of_age(tmp_path):
+    """A live holder is never taken over - not even when its lock is
+    hours old. Age-based takeover of a live PID is gone."""
+    import os
+    import time as _time
+
+    from cartpilot.safety.runlock import RunLock
+    path = tmp_path / "run.lock"
+    path.write_text(json.dumps(
+        {"pid": os.getppid(), "ts": _time.time() - 3 * 3600}))
+    ok, holder = RunLock(path).acquire()
+    assert not ok and "held by pid" in holder
+
+
+def test_runlock_takes_over_dead_holder(tmp_path):
+    """A dead holder's lock - however fresh - is taken over."""
+    import os
+    import time as _time
+
+    from cartpilot.safety.runlock import RunLock
+    path = tmp_path / "run.lock"
+    path.write_text(json.dumps({"pid": 999999, "ts": _time.time()}))
+    lock = RunLock(path)
+    ok, _ = lock.acquire()
+    assert ok
+    assert json.loads(path.read_text())["pid"] == os.getpid()
+    lock.release()
+    assert not path.exists()
+
+
+def test_runlock_atomic_refusal_across_processes(tmp_path):
+    """Two processes race: the O_EXCL create means exactly one wins;
+    the loser is refused while the winner lives, and takes over once
+    the winner is dead."""
+    import subprocess
+    import sys
+
+    from cartpilot.safety.runlock import RunLock
+    path = tmp_path / "run.lock"
+    src = str(Path(__file__).resolve().parent.parent / "src")
+    code = (
+        "import sys, time; sys.path.insert(0, %r);"
+        "from pathlib import Path;"
+        "from cartpilot.safety.runlock import RunLock;"
+        "ok, _ = RunLock(Path(%r)).acquire();"
+        "print('ACQUIRED' if ok else 'REFUSED', flush=True);"
+        "time.sleep(60)"
+    ) % (src, str(path))
+    proc = subprocess.Popen([sys.executable, "-c", code],
+                            stdout=subprocess.PIPE, text=True)
+    try:
+        assert proc.stdout.readline().strip() == "ACQUIRED"
+        ok, holder = RunLock(path).acquire()
+        assert not ok and "held by pid" in holder
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+    ok, _ = RunLock(path).acquire()  # winner is dead: takeover
+    assert ok
+
+
+def test_runlock_heartbeat_refreshes_timestamp(tmp_path):
+    import time as _time
+
+    from cartpilot.safety.runlock import RunLock
+    path = tmp_path / "run.lock"
+    lock = RunLock(path)
+    ok, _ = lock.acquire()
+    assert ok
+    before = json.loads(path.read_text())["ts"]
+    _time.sleep(0.02)
+    lock.touch()
+    after = json.loads(path.read_text())["ts"]
+    assert after > before
+    # A lock we do not own is never refreshed by us.
+    other = RunLock(path)
+    other.touch()
+    assert json.loads(path.read_text())["ts"] == after
+    lock.release()
+
+
+def test_browser_fallback_when_expected_revision_missing(monkeypatch,
+                                                         capsys):
+    """Setup's core case: Playwright expects a revision that is not
+    installed, but a cached Chromium exists - it is chosen, the
+    fallback is reported, and require_usable_browser succeeds."""
+    from cartpilot.browser import session
+    monkeypatch.setattr(session, "expected_chromium",
+                        lambda: "/nonexistent/chromium-9999/chrome")
+    monkeypatch.setattr(session, "cached_chromiums",
+                        lambda: ["/cache/chromium-1254/chrome"])
+    assert session.find_chromium() == "/cache/chromium-1254/chrome"
+    assert "using cached" in capsys.readouterr().err  # explicit + logged
+    status = session.chromium_status()
+    assert status["path"] == "/cache/chromium-1254/chrome"
+    assert status["is_expected"] is False
+    assert session.require_usable_browser() == "/cache/chromium-1254/chrome"
+
+
+def test_browser_no_browser_at_all_fails_loudly(monkeypatch):
+    from cartpilot.browser import session
+    monkeypatch.setattr(session, "expected_chromium", lambda: None)
+    monkeypatch.setattr(session, "cached_chromiums", lambda: [])
+    assert session.find_chromium() is None
+    with pytest.raises(SystemExit, match="no usable Chromium"):
+        session.require_usable_browser()
 
 
 def test_loop_guard_uses_dom_state():

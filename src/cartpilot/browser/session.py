@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import glob
 import os
+import sys
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -27,24 +28,84 @@ def browser_bases() -> list[str]:
     return bases
 
 
-def find_chromium() -> str | None:
-    """Prefer Playwright's expected build; fall back to the newest cached
-    Chromium under any known browsers path (VM images often carry a
-    nearby revision)."""
-    from playwright.sync_api import sync_playwright as _sp
+def expected_chromium() -> str | None:
+    """The exact Chromium build the installed Playwright expects."""
     try:
-        with _sp() as p:
-            exe = p.chromium.executable_path
-        if exe and Path(exe).exists():
-            return exe
+        with sync_playwright() as p:
+            return p.chromium.executable_path
     except Exception:
-        pass
+        return None
+
+
+def cached_chromiums() -> list[str]:
+    """Every cached Chromium binary under any known browsers path."""
     candidates: list[str] = []
     for base in browser_bases():
         candidates += glob.glob(
             os.path.join(base, "chromium-*/chrome-linux64/chrome"))
-    candidates.sort()
-    return candidates[-1] if candidates else None
+    return sorted(candidates)
+
+
+def _resolve_chromium() -> tuple[str | None, str | None]:
+    """(chosen, expected): the expected build if installed, else the
+    newest cached Chromium, else (None, expected)."""
+    exe = expected_chromium()
+    if exe and Path(exe).exists():
+        return exe, exe
+    candidates = cached_chromiums()
+    return (candidates[-1] if candidates else None), exe
+
+
+def find_chromium() -> str | None:
+    """Prefer Playwright's expected build; fall back to the newest cached
+    Chromium under any known browsers path (VM images often carry a
+    nearby revision). The fallback is EXPLICIT: when the binary used is
+    not the build Playwright expects, the choice and the reason are
+    printed to stderr - a nearby cached revision runs everything, but
+    nobody should have to guess that it happened."""
+    chosen, exe = _resolve_chromium()
+    if chosen is not None and exe and Path(chosen) != Path(exe):
+        print(f"cartpilot: note: Playwright expects Chromium at {exe}, "
+              f"which is not installed; using cached {chosen} instead. "
+              "A nearby cached revision runs the whole project; run "
+              "`playwright install chromium` on a working network for "
+              "an exact match.", file=sys.stderr)
+    return chosen
+
+
+def chromium_status() -> dict:
+    """Which Chromium will be used, and whether it is the expected one.
+    Returns {path, expected, is_expected, note}."""
+    chosen, expected = _resolve_chromium()
+    if chosen is None:
+        return {"path": None, "expected": expected, "is_expected": False,
+                "note": "no Chromium binary found in any browsers path"}
+    is_expected = bool(expected) and Path(chosen) == Path(expected)
+    note = ("Playwright's expected build" if is_expected else
+            f"cached build (Playwright expects {expected}) - "
+            "cross-version fallback in use")
+    return {"path": chosen, "expected": expected,
+            "is_expected": is_expected, "note": note}
+
+
+def require_usable_browser() -> str:
+    """Setup gate: succeed if ANY usable Chromium exists (the expected
+    build or a cached fallback); fail loudly only when there is no
+    browser at all. Returns the chosen binary path."""
+    status = chromium_status()
+    if status["path"] is None:
+        raise SystemExit(
+            "setup FAILED: no usable Chromium found. `playwright "
+            "install chromium` did not deliver a browser and no cached "
+            "Chromium exists in any browsers path. Fix the network / "
+            "proxy so the download can complete, then re-run "
+            "`make setup`.")
+    if not status["is_expected"]:
+        print(f"setup: usable Chromium found via fallback: "
+              f"{status['path']} ({status['note']})")
+    else:
+        print(f"setup: Chromium OK: {status['path']}")
+    return status["path"]
 
 
 class BrowserSession:

@@ -41,7 +41,7 @@ PAYMENT_POST_PATTERNS = [
         r"/pay(\b|/|$)", r"/payment", r"/checkout(\b|/|$)",
         r"/orders?(\b|/|$)", r"/confirm(\b|/|$)", r"/process-payment",
         r"/place-order", r"/confirm-order", r"/purchase",
-        r"/billing/charge",
+        r"/charge(\b|/|$)", r"/billing/charge",
     )
 ]
 

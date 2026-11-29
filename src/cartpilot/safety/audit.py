@@ -23,6 +23,23 @@ def _line_hash(body: dict) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def quarantine_path(path: Path) -> Path:
+    """Where corrupt lines from `path` are preserved verbatim."""
+    path = Path(path)
+    return path.with_suffix(path.suffix + ".quarantine")
+
+
+def quarantined_lines(path: Path) -> int:
+    """How many corrupt lines sit in the quarantine file (0 if none).
+    Verification inspects this too: quarantined corruption is evidence
+    of past damage and must always be surfaced, never silently
+    recovered past."""
+    q = quarantine_path(path)
+    if not q.exists():
+        return 0
+    return sum(1 for line in q.read_text().splitlines() if line.strip())
+
+
 class AuditLog:
     """Thread-safe append-only writer for one audit file.
 
@@ -31,8 +48,9 @@ class AuditLog:
     scanned; the first unparseable line and everything after it are
     moved verbatim to `<file>.quarantine` (evidence preserved, nothing
     silently dropped) and the chain resumes from the last good line.
-    `verify()` still reports a corrupt file as broken - quarantine is
-    a recovery path for writers, not a way to launder history.
+    Quarantine is a recovery path for writers, not a way to launder
+    history: `verify()` reports quarantined lines alongside the chain
+    result, and `cartpilot audit --verify` fails on them.
     """
 
     def __init__(self, path: Path):
@@ -61,9 +79,7 @@ class AuditLog:
                 good.append(line)
             if bad:
                 self.quarantined = len(bad)
-                quarantine = self.path.with_suffix(
-                    self.path.suffix + ".quarantine")
-                with quarantine.open("a") as fh:
+                with quarantine_path(self.path).open("a") as fh:
                     fh.write("\n".join(bad) + "\n")
                 self.path.write_text(
                     "".join(line + "\n" for line in good))
@@ -91,7 +107,10 @@ class AuditLog:
 
 
 def verify(path: Path) -> tuple[bool, int, str]:
-    """Recompute the chain. Returns (ok, lines_checked, message)."""
+    """Recompute the chain. Returns (ok, lines_checked, message).
+    `ok` is the chain's own integrity; the message ALSO reports any
+    quarantined corruption preserved next to the file, so a recovered
+    file never quietly passes as pristine."""
     path = Path(path)
     if not path.exists():
         return False, 0, f"audit file not found: {path}"
@@ -111,4 +130,10 @@ def verify(path: Path) -> tuple[bool, int, str]:
         if _line_hash(body) != line.get("hash"):
             return False, count, f"line {count}: hash mismatch (content altered)"
         prev = line["hash"]
-    return True, count, "chain intact"
+    msg = "chain intact"
+    q = quarantined_lines(path)
+    if q:
+        msg += (f"; PLUS {q} quarantined corrupt line(s) preserved in "
+                f"{quarantine_path(path).name} - past corruption, "
+                "quarantined on a previous open")
+    return True, count, msg

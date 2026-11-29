@@ -45,6 +45,21 @@ def test_gate_allows_allowlisted_action(tmp_path):
     assert ok and count >= 1
 
 
+def test_payment_patterns_cover_charge_paths():
+    """B17: bare /charge (and /charge/...) POSTs are blocked, exactly
+    as SAFETY.md lists - not only /billing/charge."""
+    from cartpilot.safety.allowlist import is_payment_url
+    base = "http://localhost:8101"
+    assert is_payment_url(f"{base}/charge", "POST")
+    assert is_payment_url(f"{base}/charge/confirm", "POST")
+    assert is_payment_url(f"{base}/billing/charge", "POST")
+    # Boundaries: the checkout PAGE must still load (GET), ordinary
+    # shop POSTs are untouched, and a plural noun is not an endpoint.
+    assert not is_payment_url(f"{base}/checkout", "GET")
+    assert not is_payment_url(f"{base}/cart/add", "POST")
+    assert not is_payment_url(f"{base}/charges", "POST")
+
+
 def test_payment_tools_do_not_exist():
     import inspect
 
@@ -54,6 +69,8 @@ def test_payment_tools_do_not_exist():
     for forbidden in ("pay", "purchase", "confirm_order", "submit_payment",
                       "run_script", "download"):
         assert forbidden not in names
+    # Dead code from the pre-M2 flow: the silent cart fix-up is gone.
+    assert "set_cart_quantity" not in names
     assert set(allowlist.ALLOWED_ACTIONS) == {
         "goto", "click", "type", "select", "scroll", "screenshot",
         "extract", "add_to_cart"}

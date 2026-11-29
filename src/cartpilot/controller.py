@@ -195,11 +195,13 @@ class Controller:
         try:
             tools.type_text("Search", self.job.product, kind="searchbox",
                             css_fallback="input[type='search'], input[name='q']")
-            try:
-                tools.click("Search")
-            except Exception:
-                page.keyboard.press("Enter")
-                tools._settle()
+            # If the search control itself cannot be located, the
+            # click tool's documented fallback submits the form with
+            # an Enter keypress - inside the gate, audit-noted. The
+            # controller never touches the keyboard directly.
+            tools.click("Search", enter_fallback=True)
+        except (GateDenied, KillSwitchError):
+            raise
         except Exception:
             tools.goto(f"{base}/search?q={quote_plus(self.job.product)}")
         scanned = False
@@ -398,6 +400,13 @@ class Controller:
         raise CheckoutNotRecognised(sup.name, lines)
 
     # -- main entry -------------------------------------------------------------
+    def _heartbeat(self) -> None:
+        """Refresh the run lock at phase boundaries so a live long
+        run's lock stays fresh (see safety/runlock.py)."""
+        lock = getattr(self, "_lock", None)
+        if lock is not None:
+            lock.touch()
+
     def run(self) -> dict:
         lock = RunLock(self.root / "state" / "run.lock")
         acquired, holder = lock.acquire()
@@ -405,9 +414,17 @@ class Controller:
             detail = f"another run is in progress ({holder}); refusing to start"
             self.trace.event("FAILED_SAFE", detail)
             self.trace.outcome = "FAILED_SAFE"
+            # The refusal is a record in BOTH the trace and the
+            # hash-chained audit log (SAFETY.md) - a refused run must
+            # be as visible as a completed one.
+            AuditLog(self.root / "audit" / "audit.jsonl").write(
+                run=self.run_id, state="FAILED_SAFE", site="", url="",
+                action="run", target=self.job.job, verdict="denied",
+                result=detail)
             self.trace.save(self.root / "traces")
             return {"run": self.run_id, "outcome": "FAILED_SAFE",
                     "detail": detail, "comparison": None}
+        self._lock = lock
         try:
             return self._run_locked()
         finally:
@@ -476,6 +493,7 @@ class Controller:
                     if session.provider_note:
                         self.trace.event("INIT", session.provider_note)
                     for sup in job.suppliers:
+                        self._heartbeat()
                         try:
                             offer = self._process_supplier(tools, sup)
                             offers.append(offer)
@@ -510,6 +528,7 @@ class Controller:
                             max_delivery_days=job.criteria.max_delivery_days,
                             rank_by=job.criteria.rank_by)
                         self._live(tools, partial)
+                    self._heartbeat()
                     self._gate.state = "COMPARE"
                     comparison = compare(
                         offers, failures, quantity=job.quantity,

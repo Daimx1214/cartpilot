@@ -128,8 +128,9 @@ def _fetch(page, url, method="POST"):
 
 def test_network_block_covers_bare_checkout_and_orders(browser_tools):
     """M6: the payment block is broader than /checkout/pay - bare
-    /checkout and /orders POSTs are aborted too, while a GET of the
-    checkout page itself still loads (the agent must stop AT it)."""
+    /checkout, /orders and /charge POSTs are aborted too, while a GET
+    of the checkout page itself still loads (the agent must stop
+    AT it)."""
     tools, gate, blocked = browser_tools
     tools.goto(tools.vault.get("shop-a").login_url)
     tools.type_credentials("shop-a")
@@ -137,11 +138,43 @@ def test_network_block_covers_bare_checkout_and_orders(browser_tools):
     before = len(blocked)
     _fetch(tools.page, "/checkout", "POST")
     _fetch(tools.page, "/orders", "POST")
-    assert len(blocked) >= before + 2
+    _fetch(tools.page, "/charge", "POST")
+    assert len(blocked) >= before + 3
     assert orders(8101) == []
     tools.goto("http://localhost:8101/checkout")  # GET still loads
     from cartpilot.controller import is_checkout_page
     assert is_checkout_page(tools.page)
+
+
+def test_click_enter_fallback_is_gated_and_audited(browser_tools):
+    """The click tool's documented fallback: when a search form's
+    submit control cannot be located by ANY rung, click with
+    enter_fallback submits via Enter - through the gate, with the
+    fallback named in the audit line. Without the flag, the ladder
+    still gives up cleanly."""
+    from cartpilot.browser.locators import LocatorFailed
+    tools, gate, blocked = browser_tools
+    tools.goto(tools.vault.get("shop-a").login_url)
+    tools.type_credentials("shop-a")
+    tools.click("Sign in")
+    tools.goto("http://localhost:8101/")
+    # A redesign removed the submit button and the input's labels:
+    # no rung can find a "Search" control now.
+    tools.page.evaluate("""() => {
+        document.querySelector('.searchbar button').remove();
+        const input = document.querySelector('.searchbar input');
+        input.placeholder = '';
+        input.setAttribute('aria-label', 'Query');
+    }""")
+    tools.type_text("Search", "USB-C cable 2m", kind="searchbox",
+                    css_fallback="input[type='search'], input[name='q']")
+    with pytest.raises(LocatorFailed):
+        tools.click("Search")
+    rung = tools.click("Search", enter_fallback=True)
+    assert rung == 0  # 0 = the documented fallback, not a ladder rung
+    assert "/search?q=" in tools.page.url  # the form was submitted
+    audit = gate.audit.path.read_text()
+    assert "enter-key fallback" in audit
 
 
 def test_checkout_detector_negative(browser_tools):

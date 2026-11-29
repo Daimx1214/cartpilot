@@ -92,12 +92,17 @@ def test_run_lock_refuses_second_run(tmp_path):
     res = Controller(tmp_path, _job(SHOP_A), force=True).run()
     assert res["outcome"] == "FAILED_SAFE"
     assert "run lock" in res["detail"]
+    # The refusal is a record in the audit log too, not only the
+    # trace (SAFETY.md): a denied run is as visible as a completed one.
+    audit = (tmp_path / "audit" / "audit.jsonl").read_text()
+    assert '"verdict": "denied"' in audit and "run lock" in audit
 
 
 def test_stale_lock_is_taken_over(tmp_path):
-    """A lock whose owner is dead must not brick later runs: the run
-    proceeds past the lock (and is then refused by the STOP file,
-    which proves the lock was taken over)."""
+    """A lock whose owner is DEAD must not brick later runs (takeover
+    is by dead PID only, never by age): the run proceeds past the
+    lock (and is then refused by the STOP file, which proves the
+    lock was taken over)."""
     state = tmp_path / "state"
     state.mkdir(parents=True)
     (state / "run.lock").write_text(json.dumps(

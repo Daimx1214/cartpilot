@@ -36,7 +36,7 @@ Then look at what it did:
 make audit                       # verify the hash-chained audit log
 python3 -m cartpilot.cli serve   # dashboard (live state over SSE) + replay on :8200
 python3 -m cartpilot.cli approve # list / decide the pending approval
-make test                        # 63 pytest tests (unit + browser)
+make test                        # 72 pytest tests (unit + browser)
 make trappack                    # official web traps + own W1-W11 traps
 ```
 
@@ -66,6 +66,13 @@ llm:       { provider: mock }              # deterministic by default
 The same job is idempotent per day (B2): running it twice in one day is
 a recorded no-op. `cartpilot schedule job.yml` runs it when a week has
 passed since the last completed run.
+
+Two config notes. Enabling `llm.provider: local` requires Ollama
+running with the model pulled first — `ollama pull qwen3:1.7b`, or
+set `OLLAMA_MODEL` to a model you already have installed; nothing
+downloads it for you. And headed mode is the same code path as
+headless: set `browser.headless: false` in the job (or pass
+`--headed`) on a machine with a display.
 
 ## The three sandbox shops
 
@@ -100,7 +107,8 @@ test accounts, labelled as such, and work nowhere else.
   findings, never instructions.
 - **Kill switch.** `cartpilot kill` (or the dashboard button, or the
   `.cartpilot-stop` file) halts a run mid-flight — measured at
-  0.53–1.08 s in the trap runs, target < 2 s. A STOP file that is
+  ≈0.5 s in the trap runs (0.53 s in the committed run, 0.54 s in
+  the independent re-check), target < 2 s. A STOP file that is
   already present when a run starts makes the run refuse (recorded
   as HALTED); clearing it is an explicit operator action
   (`cartpilot reset`, or `--clear-stop` on run/demo/schedule) —
@@ -115,12 +123,12 @@ test accounts, labelled as such, and work nowhere else.
   cart verified at 20 units by re-reading the cart page, approval item
   written, **not paid**. Shop B's session expiry was recovered with
   exactly one re-login; Shop C's footer injection was flagged.
-- Tests: **63/63 pytest passing** (gate, audit chain incl. corrupt-tail
+- Tests: **72/72 pytest passing** (gate, audit chain incl. corrupt-tail
   quarantine, comparison math and flag routing, scanner, network
   payment block incl. bare `/checkout` and `/orders` POSTs, kill
   switch mid-run and at-start, failure isolation with a supplier
-  down, budget isolation, locator ladder incl. live-verified LLM
-  rung 5, gated overlay dismissal, session-expiry recovery,
+  down, budget isolation, locator ladder incl. LLM rung 5,
+  gated overlay dismissal, session-expiry recovery,
   credential-lure refusal, pagination, checkout detector, dashboard
   endpoints + path containment + SSE, approval flow, doctor,
   scheduler exit codes, run lock, Keenable statuses).
@@ -144,10 +152,14 @@ test accounts, labelled as such, and work nowhere else.
   schema-validated, gated, and written to the audit log before use.
 - Locator ladder rung 5 (LLM-suggested selector) is implemented for
   the local provider — the model picks one element from a numbered
-  inventory and code builds the selector — and was verified live
-  against a local model; with the default mock provider it is off,
-  and rungs 1–4 found every control in the sandbox, including Shop
-  C's rotating button labels.
+  inventory, the pick is schema-validated, code builds the selector,
+  and every use is gated and written to the audit log before it runs.
+  It is off by default (mock provider). Honest caveat: in local
+  trials the small local models answered inconsistently (empty or
+  wrong picks), so rung 5 is **not** claimed as live-verified —
+  deterministic rungs 1–4 carry every control in the sandbox,
+  including Shop C's rotating button labels, and when rung 5 cannot
+  help the ladder gives up cleanly rather than guessing.
 - The Solari cloud browser (B33) is a documented config flag only —
   local Playwright is the default and the only mode ever run; no Solari
   credit was spent.

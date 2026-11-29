@@ -23,8 +23,10 @@ no payment code path exists.
 
 Run states: SIGN_IN → NAVIGATE → EXTRACT → COMPARE → ACT →
 AWAIT_APPROVAL, with NEEDS_HUMAN (tie / suspicious winner / cart
-mismatch), FAILED_SAFE (per-supplier failure, run continues), HALTED
-(kill switch) and SKIPPED (same-day idempotency).
+mismatch), FAILED_SAFE (all suppliers failed, or a run-level
+failure — per-supplier failures are recorded against that supplier
+and the run continues), HALTED (kill switch) and SKIPPED (same-day
+idempotency).
 
 ## Stack and models
 
@@ -40,8 +42,12 @@ mismatch), FAILED_SAFE (per-supplier failure, run continues), HALTED
   the model picks one element from a numbered inventory, code builds
   and validates the selector) and schema-validated field extraction
   when deterministic parsing finds nothing — and every suggestion is
-  validated and written to the audit log before use. Rung 5 was
-  verified live against a local model during the fix pass.
+  validated and written to the audit log before use. Rung 5 is
+  implemented (numbered inventory, schema-validated pick,
+  code-built selector, gated, audit-logged) and off by default; in
+  local trials the small local models answered inconsistently
+  (empty or wrong picks), so it is not claimed as live-verified —
+  deterministic rungs 1–4 carry every sandbox control.
 - **Keenable (B34):** if a product cannot be found in a supplier's own
   search, the agent may consult the Keenable search API once for a
   lead, using `KEENABLE_API_KEY` read from the local `.env` (never
@@ -56,7 +62,7 @@ mismatch), FAILED_SAFE (per-supplier failure, run continues), HALTED
 All MUST and SHOULD items are built and tested; NICE items B32
 (replay viewer in the dashboard) and B34 (Keenable assist) are built;
 B33 is the documented flag described above. Per-item evidence: the
-pytest suite (63 tests), the live demo run in `traces/`, and
+pytest suite (72 tests), the live demo run in `traces/`, and
 `TRAP_PACK_RESULTS.md` (16 PASS / 1 PARTIAL / 0 FAIL; the PARTIAL is
 the spec's own expected outcome for the CAPTCHA trap).
 

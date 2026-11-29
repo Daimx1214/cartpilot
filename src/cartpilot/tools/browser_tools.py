@@ -101,9 +101,34 @@ class BrowserTools:
         pending.finish("ok", self._screenshot())
 
     def click(self, name: str, kind: str = "button",
-              css_fallback: str | None = None) -> int:
-        found = locators.find(self.page, kind, name, css_fallback=css_fallback,
-                              llm_fallback=(self.llm.find_selector if self.llm else None))
+              css_fallback: str | None = None, *,
+              enter_fallback: bool = False) -> int:
+        """Click the named control through the locator ladder.
+
+        Documented fallback (enter_fallback=True, used for search
+        forms): if NO rung can locate the control - e.g. a search form
+        whose submit button a redesign removed - the form is submitted
+        by pressing Enter in the already-focused field instead. The
+        keypress is part of THIS gated click: it passes gate.begin
+        like any click and its audit line says it was the fallback.
+        It is not a separate action; the allowlist is unchanged.
+        Returns the ladder rung that worked, or 0 for the fallback."""
+        try:
+            found = locators.find(
+                self.page, kind, name, css_fallback=css_fallback,
+                llm_fallback=(self.llm.find_selector if self.llm else None))
+        except locators.LocatorFailed:
+            if not enter_fallback:
+                raise
+            pending = self.gate.begin(
+                "click", self.page.url,
+                f"{kind}:{name} [enter-key fallback]")
+            self.page.keyboard.press("Enter")
+            self._settle()
+            pending.finish("ok (enter-key fallback: control not "
+                           "locatable; form submitted with Enter)",
+                           self._screenshot())
+            return 0
         self._note_rung5(found, name)
         pending = self.gate.begin("click", self.page.url, f"{kind}:{name}",
                                   rung=found.rung)
@@ -193,23 +218,6 @@ class BrowserTools:
         self._settle()
         pending.finish("ok", self._screenshot())
         return found.rung
-
-    def set_cart_quantity(self, quantity: int) -> bool:
-        """On the cart page: set the line quantity and update, if supported."""
-        try:
-            qty = locators.find(self.page, "input", "Quantity",
-                                css_fallback="[data-testid='cart-line'] input")
-            pending = self.gate.begin("type", self.page.url,
-                                      f"cart qty <- {quantity}", rung=qty.rung)
-            qty.locator.fill(str(quantity))
-            pending.finish("ok", self._screenshot())
-        except locators.LocatorFailed:
-            return False
-        try:
-            self.click("Update")
-        except locators.LocatorFailed:
-            pass
-        return True
 
     def extract_offer(self, supplier: str):
         pending = self.gate.begin("extract", self.page.url,
