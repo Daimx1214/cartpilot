@@ -69,8 +69,9 @@ run `r_0005`, AWAIT_APPROVAL, evidence
   plausibility check. One page, small samples: the claim is that
   measurement, nothing broader — an independent re-run under heavy
   load the same day with the previous two-call rule scored 2/5 and
-  4/5, all misses safe no-picks (history kept in
-  `docs/rung5-measurement.md`). Deterministic rungs 1–4 carry every
+  4/5, all misses safe no-picks, and an ultra-strict audit re-run
+  with the current rule under load scored 3/5 and 4/5, again zero
+  wrong picks (history kept in `docs/rung5-measurement.md`). Deterministic rungs 1–4 carry every
   sandbox control.
 - **Keenable (B34):** if a product cannot be found in a supplier's own
   search, the agent may consult the Keenable search API once for a

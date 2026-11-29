@@ -73,11 +73,17 @@ def test_audit_summary_detects_history_edit(tmp_path):
     lines = path.read_text().splitlines()
     record = json.loads(lines[0])
     record["result"] = "rewritten"
-    # Recompute a self-consistent chain (the strongest unkeyed forgery)
+    # Recompute a self-consistent chain (the strongest unkeyed forgery).
+    # Strip any HMAC field too: on a set-up machine the log writes
+    # keyed lines, and verify() hashes bodies without hash/hmac - a
+    # forgery that kept a stale hmac would die at the hash check and
+    # this test would never reach the summary check it exists for.
     from cartpilot.safety.audit import _line_hash
+    record.pop("hmac", None)
     body = {k: v for k, v in record.items() if k != "hash"}
     record["hash"] = _line_hash(body)
     second = json.loads(lines[1])
+    second.pop("hmac", None)
     second["prev_hash"] = record["hash"]
     body2 = {k: v for k, v in second.items() if k != "hash"}
     second["hash"] = _line_hash(body2)

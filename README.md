@@ -147,8 +147,16 @@ test accounts, labelled as such, and work nowhere else.
   findings, never instructions.
 - **Kill switch.** `cartpilot kill` (or the dashboard button, or the
   `.cartpilot-stop` file) halts a run mid-flight — measured at
-  0.53–0.82 s across recorded trap runs (0.62 s in the committed
-  `TRAP_PACK_RESULTS.md`), target < 2 s. A STOP file that is
+  0.53–0.82 s across recorded trap runs on an idle machine (0.62 s
+  in the committed `TRAP_PACK_RESULTS.md`), target < 2 s. The
+  wall-clock figure is load-sensitive: an ultra-strict audit on
+  Nov 29, 2026, run while this shared VM was under heavy parallel
+  load, recorded 2.39 s (pytest) and 2.80 s (trap W11) — over
+  target — while the same checks run standalone passed inside
+  2 s. The switch is checked before every action and inside
+  chunked waits, so no further action is ever sent after it
+  engages; how fast the in-flight call unwinds depends on the
+  machine. A STOP file that is
   already present when a run starts makes the run refuse (recorded
   as HALTED); clearing it is an explicit operator action
   (`cartpilot reset`, or `--clear-stop` on run/demo/schedule) —
@@ -261,7 +269,11 @@ The weaknesses this pass set out to close, and what actually happened:
   re-run under heavy parallel load scored 2/5 and 4/5 — every miss
   a safe no-pick caused by a timeout or a single wandering call,
   which the majority rule no longer lets veto two consistent
-  answers. The full history, including the 0/5 root cause (Qwen3's
+  answers. A later ultra-strict audit re-run with the current
+  rule, again under heavy load, scored 3/5 and 4/5 (zero wrong
+  picks; history in `docs/rung5-measurement.md`): the 15/15 is
+  an idle-machine figure, and under load rung 5 degrades to safe
+  no-picks rather than wrong picks. The full history, including the 0/5 root cause (Qwen3's
   default thinking mode collapsing its JSON answer; thinking is
   now disabled for these calls), is in `docs/rung5-measurement.md`.
   One page, small samples: the claim is these measurements,

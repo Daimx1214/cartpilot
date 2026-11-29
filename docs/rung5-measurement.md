@@ -45,6 +45,7 @@ Test page: a product page whose buy button reads 'Snag this deal' - a label in n
 - First measurement (2026-11-29, two-agreeing-calls rule, 30 s timeout, machine otherwise idle): 5/5 for both models in a single round of five.
 - Independent re-run the same day under heavy parallel load (full pytest suite + trap pack running concurrently), two-agreeing-calls rule: qwen3-base 2/5, looptor-tuned 4/5. Every miss was a safe no-pick (timeouts at ~30 s or disagreement); zero wrong picks in 10 trials.
 - The current measurement above uses majority-of-three calls and a 60 s timeout - the two changes aimed at exactly those recorded miss modes. Wrong picks remain the failure that must never happen; a no-pick is the designed fallback.
+- Ultra-strict audit re-run (2026-11-29, current majority-of-three rule, machine under heavy parallel load - full suites and other agents running concurrently): qwen3-base 3/5 correct (2 no-picks, trials 65–174 s), looptor-tuned 4/5 correct (1 pick whose selector did not resolve within the harness's 2 s read timeout - not a wrong element). Zero wrong picks in 10 trials, again. The 15/15 headline above is an idle-machine measurement; under load the same rule degrades to safe no-picks, exactly as the earlier loaded re-run did.
 
 ## Why the very first measurement read 0/5
 

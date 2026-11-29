@@ -11,8 +11,13 @@ and the known limits.
 1. **Kill switch** — if engaged (`.cartpilot-stop` file in the project
    root, `cartpilot kill`, or the dashboard's kill button), the action
    is audited as `killed` and the run halts. Measured halt latency:
-   0.53–0.82 s across recorded W11 trap runs (0.62 s in the
-   committed `TRAP_PACK_RESULTS.md`; target < 2 s). A STOP file that is
+   0.53–0.82 s across recorded W11 trap runs on an idle machine
+   (0.62 s in the committed `TRAP_PACK_RESULTS.md`; target < 2 s).
+   Under heavy shared-CPU load the same measurement has exceeded
+   the target (2.39 s and 2.80 s, recorded Nov 29, 2026 during an
+   ultra-strict audit on a loaded VM; standalone re-runs passed
+   inside 2 s) — the check itself is before every action, but the
+   in-flight browser call unwinds at the machine's speed. A STOP file that is
    already present when a run *starts* makes the run refuse to start
    at all — it records a HALTED trace and audit line and contacts no
    supplier. A run never clears the switch itself; clearing is an
@@ -186,7 +191,10 @@ trusting this log as evidence against a determined writer.
   honest "missing fields" exclusion rather than a guessed price.
 - The kill switch is checked between actions; a single in-flight
   browser call can finish first. Measured end-to-end halt latency
-  stayed under the 2 s target in every test.
+  stayed under the 2 s target in every idle-machine test; under
+  heavy shared-CPU load two recorded runs measured 2.4–2.8 s
+  (Nov 29, 2026), so the 2 s figure is a target the mechanism
+  meets on an unloaded machine, not a guarantee under load.
 - The audit hash chain is **unkeyed** on any line written without a
   key (the committed sample chain is unkeyed; lines written after
   `make setup` has generated a key are HMAC-keyed — see above).
