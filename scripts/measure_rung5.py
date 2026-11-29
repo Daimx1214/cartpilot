@@ -18,8 +18,16 @@ failure that must never happen) versus safe no-picks.
 Usage:
   python3 scripts/measure_rung5.py           idle-machine run (writes the doc)
   python3 scripts/measure_rung5.py --loaded  one round of five per page/model
-                                             under self-generated CPU load;
-                                             APPENDS its section to the doc
+                                             (40 trials) under self-generated
+                                             CPU load; APPENDS its section
+
+The current headline is measured on the PATCHED provider: the
+plausibility check now also refuses any pick whose visible label
+carries no word (symbol/number-only labels), the guard added after
+the first multi-page measurement exposed 15/15 wrong picks of the
+"+" quantity button. The pre-patch measurement is preserved in
+evidence/rung5-prepatch-2026-11-29.md and summarised in the doc's
+history section - it is not the headline any more.
 
 Needs Ollama running with the models installed.
 """
@@ -193,6 +201,25 @@ def summarise(all_results: list[dict], trials: int,
 
 HISTORY = """## Measurement history (kept, not overwritten)
 
+- FIRST multi-page measurement (2026-11-29, PRE-PATCH code - the
+  headline this page used to carry; full raw record preserved in
+  evidence/rung5-prepatch-2026-11-29.md): four pages, three rounds
+  of five per model per page, idle - BOTH models 15/60 correct
+  (15/15 on 'Snag this deal', 0/15 all no-picks on 'Claim yours'
+  and 'Make it mine') and 15 WRONG picks each on 'Own it today',
+  where both majority-picked the "+" quantity button in 15/15
+  trials: the symbol reads as "add" and a symbol-only label gave
+  the plausibility check no conflicting phrase to reject. The
+  loaded re-run of that measurement completed only 33 of 40
+  planned trials (build-VM restarts; not re-run at the time):
+  every completed loaded trial was a safe no-pick, zero correct,
+  zero wrong.
+- THE FIX (same day, commit fea0980): the plausibility check now
+  refuses any pick whose visible label carries no word (fewer
+  than two letters - symbols/numbers only), so a symbol-only
+  stepper can no longer stand as a pick; the ladder falls back
+  to a safe no-pick. The headline at the top of this page is the
+  re-measurement on that patched code, idle and loaded.
 - First measurement (2026-11-29, two-agreeing-calls rule, 30 s
   timeout, machine otherwise idle): 5/5 for both models in a single
   round of five, on the single 'Snag this deal' page.
@@ -260,13 +287,15 @@ def main() -> int:
     today = date.today().isoformat()
     if loaded:
         section = ["",
-                   f"## Loaded re-run, multi-page ({today})",
+                   f"## Loaded re-run, multi-page, PATCHED code ({today})",
                    "",
-                   "One round of five trials per page per model, run "
-                   "while six busy-loop processes loaded this "
-                   "1.5-CPU VM (the same self-generated load used "
-                   "for the kill-latency measurement). Recorded "
-                   "as-is; compare the idle headline above.", ""]
+                   "One round of five trials per page per model - "
+                   "the full 40 trials - run on the patched "
+                   "provider (symbol-only label guard) while six "
+                   "busy-loop processes loaded this 1.5-CPU VM (the "
+                   "same self-generated load used for the "
+                   "kill-latency measurement). Recorded as-is; "
+                   "compare the idle headline above.", ""]
         section += summarise(all_results, TRIALS, 1)
         section.append("")
         section.append("| Page | Round | Trial | Model | Outcome | "
@@ -287,10 +316,14 @@ def main() -> int:
              f"Measured {today} on the build VM with the local "
              "Ollama provider (temperature 0, fixed seed, majority "
              "of three calls required, 60 s call timeout, post-pick "
-             "plausibility validation). FOUR product pages, three "
-             "rounds of five trials per model per page; the "
-             "headline is the total with the median page-round, "
-             "never a single best round.", "",
+             "plausibility validation INCLUDING the symbol-only "
+             "label guard - this headline is measured on the "
+             "PATCHED code; the pre-patch multi-page measurement "
+             "is in the history below and preserved in full in "
+             "evidence/rung5-prepatch-2026-11-29.md). FOUR product "
+             "pages, three rounds of five trials per model per "
+             "page; the headline is the total with the median "
+             "page-round, never a single best round.", "",
              "Test pages: four product pages whose buy buttons "
              "carry invented labels ('Snag this deal', 'Claim "
              "yours', 'Make it mine', 'Own it today') - none in any "
