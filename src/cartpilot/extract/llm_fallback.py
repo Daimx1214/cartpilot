@@ -178,10 +178,16 @@ class OllamaProvider:
                                 # Determinism first: temperature 0 and
                                 # a fixed seed, so repeated picks are
                                 # as stable as a small local model
-                                # allows (rung 5 also requires two
-                                # agreeing calls - see find_selector).
+                                # allows (rung 5 also requires a
+                                # majority of agreeing calls - see
+                                # find_selector).
                                 "options": {"temperature": 0, "seed": 42}},
-                          timeout=30.0)
+                          # 60 s, not 30: the recorded misses under
+                          # load were calls that timed out at ~30 s on
+                          # a shared, busy VM while the model was in
+                          # fact answering. A slow no-answer still
+                          # ends as a safe no-pick.
+                          timeout=60.0)
         resp.raise_for_status()
         data = resp.json()
         self._tokens += int(data.get("prompt_eval_count", 0)) + \
@@ -212,11 +218,16 @@ class OllamaProvider:
         """Rung 5: inventory the page's interactive elements, let the
         model pick ONE by index (schema-validated), and let code build
         the selector. Reliability discipline, because a small local
-        model is a shaky witness: the model is asked TWICE (temperature
-        0, fixed seed) and the two picks must AGREE, and the agreed
-        element's visible text (or id/testid) must plausibly match the
-        intent. Any disagreement, implausibility or failure returns
-        None - the ladder gives up cleanly rather than guessing."""
+        model is a shaky witness: the model is asked THREE times
+        (temperature 0, fixed seed) and a pick stands only when at
+        least TWO of the three calls name the SAME index, and the
+        agreed element's visible text (or id/testid) must plausibly
+        match the intent. Majority-of-three replaced the earlier
+        two-must-agree rule after measurement: a single timed-out or
+        wandering call no longer vetoes two consistent ones, while a
+        lone pick still cannot stand. Any failure of these checks
+        returns None - the ladder gives up cleanly rather than
+        guessing."""
         try:
             inventory = page.evaluate(_INVENTORY_JS)
         except Exception:
@@ -234,13 +245,12 @@ class OllamaProvider:
                   f"one element from the list. Reply with JSON only, "
                   f"no explanation: "
                   f"{{\"index\": <number>}}.\n\n{listing}")
-        first = self._pick_once(prompt, inventory)
-        if first is None:
-            return None
-        second = self._pick_once(prompt, inventory)
-        if second is None or second != first:
-            return None  # the model disagrees with itself: no pick
-        item = inventory[first]
+        picks = [self._pick_once(prompt, inventory) for _ in range(3)]
+        agreed = [p for p in picks
+                  if p is not None and picks.count(p) >= 2]
+        if not agreed:
+            return None  # no majority: the model cannot agree with itself
+        item = inventory[agreed[0]]
         if not _pick_is_plausible(item, kind, name):
             return None
         return selector_for(item)

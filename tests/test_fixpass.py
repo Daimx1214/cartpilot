@@ -239,14 +239,22 @@ class _FakePage:
         return self._inventory
 
 
-def test_rung5_requires_two_agreeing_calls(monkeypatch):
+def test_rung5_requires_a_majority_of_three_calls(monkeypatch):
     from cartpilot.extract.llm_fallback import OllamaProvider
     provider = OllamaProvider()
-    answers = iter(['{"index": 1}', '{"index": 0}'])  # disagreement
+    answers = iter(['{"index": 1}', '{"index": 0}',
+                    '{"index": 2}'])  # no majority
     provider._ask = lambda prompt: next(answers)
     assert provider.find_selector(_FakePage(_inventory()),
                                   "button", "Add to cart") is None
-    answers = iter(['{"index": 1}', '{"index": 1}'])  # agreement
+    answers = iter(['{"index": 1}', '{"index": 1}',
+                    '{"index": 0}'])  # majority for 1
+    provider._ask = lambda prompt: next(answers)
+    assert provider.find_selector(_FakePage(_inventory()),
+                                  "button", "Add to cart") == "#buy"
+    # A single wandering call does not veto two consistent ones -
+    # the failure mode the recorded under-load misses showed.
+    answers = iter(['{"index": 0}', '{"index": 1}', '{"index": 1}'])
     provider._ask = lambda prompt: next(answers)
     assert provider.find_selector(_FakePage(_inventory()),
                                   "button", "Add to cart") == "#buy"

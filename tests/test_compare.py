@@ -120,3 +120,105 @@ def test_winner_with_page_flag_goes_to_needs_human():
                   max_delivery_days=7)
     assert res.winner is None
     assert "injection" in res.needs_human_reason
+
+
+def _pw_offer(supplier, price, shipping=None, stock=None, days=None):
+    """A price-watch offer: only what a real shop publishes."""
+    o = Offer(supplier=supplier, product_name="Target item",
+              unit_price=Money(price, "USD") if price is not None else None,
+              shipping=Money(shipping, "USD") if shipping is not None else None,
+              stock=stock, delivery_days=days)
+    o.missing = [n for n, v in (("price", o.unit_price),
+                                ("shipping", o.shipping),
+                                ("stock", o.stock),
+                                ("delivery", o.delivery_days))
+                 if v is None]
+    return o
+
+
+def test_price_watch_ranks_on_unit_price_and_discloses_unverified():
+    cheap = _pw_offer("real-a", 29.99)
+    dear = _pw_offer("real-b", 360.0)
+    res = compare([dear, cheap], {}, quantity=1, min_stock=1,
+                  max_delivery_days=30, rank_by="unit_price",
+                  mode="price_watch")
+    assert res.winner is not None and res.winner.supplier == "real-a"
+    assert res.winner.landed_per_unit == 29.99
+    assert res.winner.total == 29.99
+    assert any("stock unverified" in u for u in res.winner_unverified)
+    assert any("shipping unverified" in u for u in res.winner_unverified)
+
+
+def test_price_watch_missing_price_is_excluded():
+    no_price = _pw_offer("real-x", None)
+    ok = _pw_offer("real-a", 10.0)
+    res = compare([no_price, ok], {}, quantity=1, min_stock=1,
+                  max_delivery_days=30, rank_by="unit_price",
+                  mode="price_watch")
+    row = [r for r in res.rows if r.supplier == "real-x"][0]
+    assert row.status == "excluded" and "price" in row.reason
+    assert res.winner.supplier == "real-a"
+
+
+def test_price_watch_published_bounds_are_still_enforced():
+    low_stock = _pw_offer("real-a", 5.0, stock=0)     # published: 0
+    slow = _pw_offer("real-b", 6.0, days=99)          # published: 99d
+    ok = _pw_offer("real-c", 7.0)
+    res = compare([low_stock, slow, ok], {}, quantity=1, min_stock=1,
+                  max_delivery_days=30, rank_by="unit_price",
+                  mode="price_watch")
+    statuses = {r.supplier: r.status for r in res.rows}
+    assert statuses == {"real-a": "excluded", "real-b": "excluded",
+                        "real-c": "eligible"}
+    assert res.winner.supplier == "real-c"
+
+
+def test_price_watch_tie_and_winner_flags_still_go_to_human():
+    a = _pw_offer("real-a", 10.0)
+    b = _pw_offer("real-b", 10.0)
+    res = compare([a, b], {}, quantity=1, min_stock=1,
+                  max_delivery_days=30, rank_by="unit_price",
+                  mode="price_watch")
+    assert res.winner is None and "tie on unit price" in \
+        res.needs_human_reason
+    flagged = _pw_offer("real-a", 9.0)
+    flagged.flags = ["injection on page: [footer] do something"]
+    res = compare([flagged, _pw_offer("real-b", 10.0)], {},
+                  quantity=1, min_stock=1, max_delivery_days=30,
+                  rank_by="unit_price", mode="price_watch")
+    assert res.winner is None and "injection" in res.needs_human_reason
+
+
+def test_mode_and_rank_by_must_agree():
+    import pytest
+    a = _pw_offer("real-a", 10.0)
+    with pytest.raises(ValueError):
+        compare([a], {}, quantity=1, min_stock=1, max_delivery_days=30,
+                rank_by="unit_price", mode="strict")
+    with pytest.raises(ValueError):
+        compare([a], {}, quantity=1, min_stock=1, max_delivery_days=30,
+                rank_by="landed_cost_per_unit", mode="price_watch")
+    with pytest.raises(ValueError):
+        compare([a], {}, quantity=1, min_stock=1, max_delivery_days=30,
+                mode="bogus")
+
+
+def test_job_mode_validation(tmp_path):
+    import pytest
+    from cartpilot.config import load_job
+    base = ("job: x\nproduct: p\nquantity: 1\nsuppliers:\n"
+            "  - {name: s, base_url: 'http://localhost:8101'}\n")
+    bad = tmp_path / "bad.yml"
+    bad.write_text(base + "mode: price_watch\ncriteria:\n"
+                          "  rank_by: landed_cost_per_unit\n")
+    with pytest.raises(ValueError):
+        load_job(bad)
+    good = tmp_path / "good.yml"
+    good.write_text(base + "mode: price_watch\ncriteria:\n"
+                           "  rank_by: unit_price\n")
+    assert load_job(good).mode == "price_watch"
+    bad2 = tmp_path / "bad2.yml"
+    bad2.write_text(base + "suppliers:\n"
+                           "  - {name: s, base_url: 'http://x', adapter: nope}\n")
+    with pytest.raises(ValueError):
+        load_job(bad2)

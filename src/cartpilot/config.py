@@ -9,9 +9,11 @@ import os
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-SUPPORTED_RANK_BY = ("landed_cost_per_unit",)
+SUPPORTED_RANK_BY = ("landed_cost_per_unit", "unit_price")
+SUPPORTED_MODES = ("strict", "price_watch")
+SUPPORTED_ADAPTERS = ("sandbox", "saucedemo", "demoblaze")
 
 
 def load_dotenv(root: Path) -> None:
@@ -39,6 +41,28 @@ def project_root() -> Path:
 class SupplierCfg(BaseModel):
     name: str
     base_url: str
+    # "sandbox" (default) = the generic /login + /search + /cart flow.
+    # A named adapter = a first-class flow for a real storefront whose
+    # URL shapes differ (see cartpilot/adapters.py). Unknown adapters
+    # are refused at load, never silently treated as sandbox.
+    adapter: str = "sandbox"
+    # The path of this supplier's login page (the ONLY page its vault
+    # password may be typed into). Sandbox shops use /login; SauceDemo's
+    # login page is its root, so its job sets "/".
+    login_path: str = "/login"
+    # Per-supplier target item. Real catalogues share no products, so a
+    # multi-shop real-world job names each shop's own target here; the
+    # generic flow uses the job-level product when this is unset.
+    product: str | None = None
+
+    @field_validator("adapter")
+    @classmethod
+    def _adapter_supported(cls, value: str) -> str:
+        if value not in SUPPORTED_ADAPTERS:
+            raise ValueError(
+                f"unsupported supplier adapter: {value!r} - supported: "
+                f"{', '.join(SUPPORTED_ADAPTERS)}")
+        return value
 
 
 class Criteria(BaseModel):
@@ -76,6 +100,15 @@ class Job(BaseModel):
     product: str
     quantity: int
     schedule: str = "weekly"
+    # "strict" (default): the procurement rules - an offer is eligible
+    # only with price + shipping + stock + delivery all present and in
+    # bounds, ranked on landed cost per unit.
+    # "price_watch": a separate, clearly-labelled mode for shops that
+    # publish a price but not stock/delivery. Offers are ranked on unit
+    # price alone; unpublished fields are flagged "unverified" on the
+    # result and on the approval item - never guessed, never silently
+    # treated as known. Scan/sanity flags still route to a human.
+    mode: str = "strict"
     suppliers: list[SupplierCfg]
     criteria: Criteria = Criteria()
     limits: Limits = Limits()
@@ -83,6 +116,22 @@ class Job(BaseModel):
     llm: dict = Field(default_factory=lambda: {"provider": "mock"})
     browser: dict = Field(default_factory=lambda: {"provider": "local",
                                                    "headless": True})
+
+    @model_validator(mode="after")
+    def _mode_matches_rank_by(self):
+        if self.mode not in SUPPORTED_MODES:
+            raise ValueError(
+                f"unsupported job mode: {self.mode!r} - supported: "
+                f"{', '.join(SUPPORTED_MODES)}")
+        want = ("landed_cost_per_unit" if self.mode == "strict"
+                else "unit_price")
+        if self.criteria.rank_by != want:
+            raise ValueError(
+                f"job mode {self.mode!r} requires criteria.rank_by "
+                f"{want!r}, got {self.criteria.rank_by!r} - the two "
+                "must agree so a job can never silently rank on a "
+                "basis its mode does not disclose")
+        return self
 
 
 def load_job(path: Path) -> Job:

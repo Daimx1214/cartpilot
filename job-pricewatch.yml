@@ -1,0 +1,46 @@
+# Price-watch job (separate mode - see config.py "mode"): real public
+# practice stores that publish a price but not stock/delivery.
+#
+# Run it with the shipped command, exactly like the sandbox job:
+#   python3 -m cartpilot.cli run job-pricewatch.yml --force
+#
+# Each supplier is a first-class adapter flow (src/cartpilot/
+# adapters.py): SauceDemo signs in with the practice credentials its
+# own login page publishes (in .env, from .env.example), DemoBlaze
+# needs no account. Real catalogues share no products, so each
+# supplier names its own target item; the comparison ranks those
+# configured targets on UNIT PRICE ONLY, and every field a shop does
+# not publish is flagged UNVERIFIED on the result and on the approval
+# item - never guessed. The winner's cart is filled and verified by
+# re-reading it, and the run stops at the checkout boundary.
+# NOT a procurement run: for stock/delivery-checked ordering the
+# strict mode (job.yml) is the tool.
+job: real-shops-price-watch
+mode: price_watch
+product: "per-supplier target item (see suppliers)"
+quantity: 1
+schedule: weekly
+suppliers:
+  - {name: saucedemo, base_url: "https://www.saucedemo.com",
+     adapter: saucedemo, login_path: "/", product: "Sauce Labs Backpack"}
+  - {name: demoblaze, base_url: "https://www.demoblaze.com",
+     adapter: demoblaze, product: "Samsung galaxy s6"}
+criteria:
+  rank_by: unit_price
+  min_stock: 1
+  max_delivery_days: 30
+limits:
+  max_steps_per_site: 60
+  max_pages_per_site: 12
+  max_run_minutes: 15
+  max_tokens: 10000
+safety:
+  allow_domains: [saucedemo.com, demoblaze.com]
+  allow_actions: [goto, click, type, select, scroll, screenshot, extract, add_to_cart]
+  stop_at: checkout
+llm:
+  provider: mock
+browser:
+  provider: local
+  headless: true
+  record_video: false

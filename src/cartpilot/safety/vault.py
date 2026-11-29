@@ -29,9 +29,10 @@ class Vault:
             if username and password:
                 register_secret(password)
                 register_secret(username)
+                login_path = sup.get("login_path") or "/login"
                 self._creds[sup["name"]] = Credentials(
                     supplier=sup["name"], username=username, password=password,
-                    login_url=sup["base_url"].rstrip("/") + "/login")
+                    login_url=sup["base_url"].rstrip("/") + login_path)
 
     def has(self, supplier: str) -> bool:
         return supplier in self._creds

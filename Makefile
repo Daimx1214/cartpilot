@@ -15,6 +15,7 @@ setup:
 		done
 	$(PY) -c "from cartpilot.browser.session import require_usable_browser; require_usable_browser()"
 	@test -f .env || cp .env.example .env
+	@$(PY) -c "import re, secrets, pathlib; p = pathlib.Path('.env'); t = p.read_text(); m = re.search(r'^AUDIT_HMAC_KEY=(\S+)', t, re.M); print('>> audit HMAC key already set in .env') if m else (p.open('a').write('\nAUDIT_HMAC_KEY=' + secrets.token_hex(32) + '\n'), print('>> audit HMAC key auto-generated into .env (local only, never committed)'))"
 	@echo "setup done. Try: make demo"
 
 # Zero-account judge flow: start the three sandbox shops, run the job

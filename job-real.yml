@@ -1,11 +1,14 @@
-# Real-world job (fix pass, Item 1): public practice/demo stores that
-# exist for automation testing. NOT run by the Controller - the
-# sandbox-shaped controller flow (/login, /search, /cart URLs) does
-# not describe real storefronts. scripts/real_world_run.py reads the
-# suppliers + allowlist from this file and drives the sites through
-# CartPilot's own safety spine (gate, audit, network payment block,
-# injection scanner, comparison rules), stopping at each site's
-# checkout boundary. See evidence/realworld/REAL_WORLD_RUN.md.
+# Real-world practice stores (reference + the script-driven segment).
+#
+# UPDATE: the two cart-bearing stores below (SauceDemo, DemoBlaze)
+# are now FIRST-CLASS Controller suppliers via adapters - the shipped
+# run is job-pricewatch.yml (`cartpilot run job-pricewatch.yml`),
+# evidence in evidence/realworld/SHIPPED_PATH_RUN.md. This file
+# remains the supplier/allowlist record for scripts/
+# real_world_run.py, which now covers only the two sites an adapter
+# cannot drive: Books to Scrape (no cart exists) and Automation
+# Exercise (bot-check page, recorded, never bypassed). See
+# evidence/realworld/REAL_WORLD_RUN.md for that segment.
 #
 # The sites (each publishes its practice nature on the site itself):
 #   saucedemo.com          Sauce Labs' demo store; its login page

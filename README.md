@@ -12,11 +12,13 @@ approval**. It has no payment tool at all — paying is not a capability
 that exists in the code, so it cannot happen by accident, by bug, or by
 a web page asking nicely.
 
-Everything runs against three local sandbox shops (no real accounts, no
-real money, $0 cost). Supplier pages are treated as hostile until proven
-otherwise: instructions hidden in comments, footers, alt text, meta tags
-or base64 are recorded as *findings* — evidence in the report — and
-never obeyed.
+The headline job runs against three local sandbox shops (no real
+accounts, no real money, $0 cost); a second shipped job runs the same
+Controller against two real public practice stores in a separate,
+labelled price-watch mode (below). Supplier pages are treated as
+hostile until proven otherwise: instructions hidden in comments,
+footers, alt text, meta tags or base64 are recorded as *findings* —
+evidence in the report — and never obeyed.
 
 ## Quickstart (judges: under 15 minutes, zero accounts)
 
@@ -46,7 +48,7 @@ Then look at what it did:
 make audit                       # verify the hash-chained audit log
 python3 -m cartpilot.cli serve   # dashboard (live state over SSE) + replay on :8200
 python3 -m cartpilot.cli approve # list / decide the pending approval
-make test                        # 93 pytest tests (unit + browser)
+make test                        # 101 pytest tests (unit + browser)
 make trappack                    # official web traps + own W1-W11 traps
 ```
 
@@ -87,10 +89,18 @@ where cron is not wanted.
 Two more shipped jobs: `job-partial.yml` orders a USB hub that only
 two of the three shops stock, so the Keenable search assist genuinely
 fires for the missing supplier (run `r_0003`: live API answer
-"ok (5 result(s))", winner shop-a at $11.44/unit). `job-real.yml`
-documents the real-world practice-store run described below; it is
-not a Controller job (real storefronts do not share the sandbox URL
-shape) and is driven by `scripts/real_world_run.py`.
+"ok (5 result(s))", winner shop-a at $11.44/unit). And
+`job-pricewatch.yml` runs the **shipped Controller itself** against
+two real practice stores (SauceDemo, DemoBlaze) through first-class
+storefront adapters — see "Beyond the sandbox" below. It uses the
+separate **price-watch mode**: real shops publish a price but not
+stock/delivery, so the ranking is on unit price alone and every
+unpublished field is flagged UNVERIFIED on the result and the
+approval item, never guessed. Strict mode's rules are unchanged;
+price-watch is a second, clearly-labelled mode, not a loosening.
+`job-real.yml` remains the record for the two practice sites an
+adapter cannot drive (extraction-only / bot-blocked), covered by
+`scripts/real_world_run.py`.
 
 Two config notes. Enabling `llm.provider: local` requires Ollama
 running with a model installed; nothing downloads it for you. The
@@ -149,11 +159,14 @@ test accounts, labelled as such, and work nowhere else.
   end (and on approval decisions) a summary `runs/<run_id>.summary.json`
   pins the audit's final seq + chain hash + line count, and verify
   cross-checks them — so tail truncation and later appends, which a
-  bare chain cannot see, now fail verification. If `AUDIT_HMAC_KEY`
-  is set in `.env`, new lines are additionally HMAC-keyed and verify
-  validates them (and reports, rather than silently passes, when
-  keyed lines exist but the key is absent). Exact detectability
-  limits are in SAFETY.md.
+  bare chain cannot see, now fail verification. `make setup`
+  auto-generates a random `AUDIT_HMAC_KEY` into the local `.env`
+  (never committed), so on any set-up machine new lines are
+  additionally HMAC-keyed and verify validates them (and reports,
+  rather than silently passes, when keyed lines exist but the key
+  is absent). The committed sample chain predates a key on this
+  machine and is unkeyed. Exact detectability limits are in
+  SAFETY.md.
 
 ## Results on this build
 
@@ -161,9 +174,9 @@ test accounts, labelled as such, and work nowhere else.
   cart verified at 20 units by re-reading the cart page, approval item
   written, **not paid**. Shop B's session expiry was recovered with
   exactly one re-login; Shop C's footer injection was flagged.
-- Tests: **93/93 pytest passing** (gate, audit chain incl. corrupt-tail
+- Tests: **101/101 pytest passing** (gate, audit chain incl. corrupt-tail
   quarantine, run summaries detecting truncation/forged appends/
-  history edits, optional HMAC keying, comparison math and flag
+  history edits, HMAC keying (setup-generated key), comparison math and flag
   routing, scanner, network payment block incl. bare `/checkout` and
   `/orders` POSTs, kill switch mid-run and at-start, failure
   isolation with a supplier down, budget isolation, locator ladder
@@ -186,31 +199,34 @@ test accounts, labelled as such, and work nowhere else.
 
 The weaknesses this pass set out to close, and what actually happened:
 
-- **Real-world run** (`scripts/real_world_run.py`, evidence in
-  `evidence/realworld/`). CartPilot's own gate, tool layer, audit,
-  injection scanner and comparison code drove three public
-  automation-practice stores through this VM's egress proxy (via a
-  local credential-injecting relay, `src/cartpilot/browser/proxyrelay.py`;
-  the proxy intercepts TLS with its own CA, so that run — and only
-  that run — ignores TLS errors). **SauceDemo** (saucedemo.com; the
-  login page itself publishes its practice credentials): signed in
-  as `standard_user`, extracted the 6 real listings, added the
-  backpack to the cart (rung 1), verified the cart by re-reading it,
-  and reached the checkout overview — the order-completing "Finish"
-  control was named in the trace and **not clicked**. **DemoBlaze**
-  (demoblaze.com; no account exists or is needed): extracted the
-  real phone listings, added a Samsung galaxy s6 (rung 2 — its buy
-  control is an anchor styled as a button), verified the cart
-  (total $360), and stopped with "Place Order" present and
-  unclicked. **Books to Scrape** (books.toscrape.com, a
-  scraping-practice sandbox): extraction only — it has no cart by
-  design. **Automation Exercise** answered with a bot-check page
-  that never cleared; per the project rule it was recorded as
-  blocked, never bypassed. No landed-cost winner is claimed across
-  the real shops: none of them publishes stock or delivery days
-  (DemoBlaze publishes no shipping either), so every real offer is
-  formally excluded for missing fields — recorded, never guessed —
-  and the comparison ends needs-human, exactly as the rules demand.
+- **Real-world run, now through the shipped Controller**
+  (`cartpilot run job-pricewatch.yml`, evidence in
+  `evidence/realworld/SHIPPED_PATH_RUN.md`). SauceDemo and DemoBlaze
+  are first-class suppliers via storefront adapters
+  (`src/cartpilot/adapters.py`): the ordinary Controller, gate,
+  scanner, cart rules and audit drive them — no separate driver.
+  Recorded run `r_0005`: **SauceDemo** signed in with the practice
+  credentials its own login page publishes (vault-carried, typed
+  only on that page), 6 real listings read, backpack added (rung
+  1), cart verified by re-reading, checkout page reached and
+  recognised, nothing filled, completing control never clicked.
+  **DemoBlaze** (no account exists or is needed): 9 listings read,
+  Samsung galaxy s6 added (rung 2), cart verified, "Place Order"
+  present and unclicked. The job runs in **price-watch mode**: the
+  winner (saucedemo, $29.99 vs $360.00) is ranked on unit price
+  only, and shipping/stock/delivery — published by neither shop —
+  are flagged UNVERIFIED on the table and the approval item, never
+  guessed. Under strict mode both offers would be excluded for
+  missing fields; that is exactly why price-watch exists as a
+  separate, labelled mode. An earlier script-driven run
+  (`scripts/real_world_run.py`, `evidence/realworld/REAL_WORLD_RUN.md`)
+  additionally covers **Books to Scrape** (extraction only — no
+  cart by design) and **Automation Exercise** (bot-check page that
+  never cleared; recorded as blocked, never bypassed). External
+  runs go through this VM's egress proxy via a local
+  credential-injecting relay (`src/cartpilot/browser/proxyrelay.py`;
+  the proxy intercepts TLS with its own CA, so external runs — and
+  only those — ignore TLS errors).
 - **Blind drift** (`job-blind.yml`, `scripts/blind_run.py`, evidence
   in `evidence/blind/`). Shop A can run with a runtime toggle that
   renames every control to words the agent's dictionaries have never
@@ -228,19 +244,28 @@ The weaknesses this pass set out to close, and what actually happened:
   the sign-in fallback targets the password field's own form (an
   unscoped submit selector hit the header search form first); and
   product matching no longer lets "USB-A" satisfy a "USB-C" query
-  (a 1-char token was matching as a substring of "cable").
+  (a 1-char token was matching as a substring of "cable"). Fresh
+  confirmation set after the adapter pass: runs `r_0006`–`r_0008`,
+  three consecutive AWAIT_APPROVAL completions on the blind shop —
+  `evidence/blind/BLIND_RUN.md` summarises the set and keeps the
+  early failures on the record.
 - **Rung 5, measured** (`docs/rung5-measurement.md`). On a test page
-  rungs 1–4 provably cannot solve, the local provider now scores
-  **5/5 correct picks with `qwen3-base` and 5/5 with the
-  locally-tuned model** — after two root causes were fixed: Qwen3's
-  default thinking mode collapsed its JSON answer to an empty
-  object (thinking is now disabled for these calls), and the pick
-  now requires two agreeing calls (temperature 0, fixed seed) plus
-  a post-pick plausibility check. Five trials on one five-element
-  page is a small sample; the claim is exactly that measurement,
-  nothing broader. An independent same-day re-run under heavy load
-  scored lower (2/5 and 4/5; every miss a safe no-pick, zero wrong
-  picks) — full detail in `docs/rung5-measurement.md`.
+  rungs 1–4 provably cannot solve, the local provider's pick now
+  requires a **majority of three calls** (temperature 0, fixed
+  seed, 60 s timeout) plus a post-pick plausibility check.
+  Measured in three rounds of five trials per model on an idle
+  machine: **median 5/5, range 5–5, total 15/15 correct picks for
+  both `qwen3-base` and the locally-tuned model, zero wrong
+  picks.** Majority-of-three and the longer timeout replaced the
+  earlier two-agreeing-calls / 30 s rule after an independent
+  re-run under heavy parallel load scored 2/5 and 4/5 — every miss
+  a safe no-pick caused by a timeout or a single wandering call,
+  which the majority rule no longer lets veto two consistent
+  answers. The full history, including the 0/5 root cause (Qwen3's
+  default thinking mode collapsing its JSON answer; thinking is
+  now disabled for these calls), is in `docs/rung5-measurement.md`.
+  One page, small samples: the claim is these measurements,
+  nothing broader.
 - **Headed mode, exercised** (evidence in `evidence/headed/`). A
   full demo ran headed under Xvfb (`xvfb-run`), ending
   AWAIT_APPROVAL with "browser mode: headed" in its trace, and
@@ -250,13 +275,22 @@ The weaknesses this pass set out to close, and what actually happened:
 
 ## Honest limits
 
-- The shipped Controller job stays localhost-only by design: the
-  domain allowlist ships as `[localhost]`. The real-world run above
-  used a separate driver script against public *practice* stores
-  with published test credentials; CartPilot has still never run
-  against a real commercial supplier, and pointing it at one is a
-  configuration change a human must make deliberately, per
-  supplier, with real credentials in the vault.
+- The shipped jobs reach exactly the suppliers they name: the
+  sandbox job is localhost-only; the price-watch job names two
+  public *practice* stores, driven by adapters through the shipped
+  Controller. CartPilot has still never run against a real
+  commercial supplier, and pointing it at one is a configuration
+  change a human must make deliberately, per supplier, with real
+  credentials in the vault. The two adapter flows are written for
+  those two storefronts' shapes; a third real shop needs a third
+  adapter (or a page the generic flow + deterministic extraction
+  can already read).
+- Price-watch mode ranks on unit price alone because that is all
+  real shops publish; its winner is a *recommendation with
+  disclosed gaps* (shipping/stock/delivery unverified), not a
+  procurement decision. For checked ordering, strict mode remains
+  the tool — and on real shops strict mode still ends
+  needs-human, because the fields it requires are not published.
 - Extraction is deterministic-first (labelled fields / `data-testid`).
   A supplier page with none of the recognised labels yields a recorded
   "missing fields" exclusion, not a guess. The LLM fallback is a mock
@@ -266,15 +300,17 @@ The weaknesses this pass set out to close, and what actually happened:
   schema-validated, gated, and written to the audit log before use.
 - Locator ladder rung 5 (LLM-suggested selector) is implemented for
   the local provider — the model picks one element from a numbered
-  inventory, the pick is schema-validated, two calls must agree, the
-  agreed element must plausibly match the intent, code builds the
-  selector, and every use is gated and written to the audit log
-  before it runs. It is off by default (mock provider). Measured
-  live on this machine: 5/5 correct picks per model on the one test
-  page rungs 1–4 cannot solve (`docs/rung5-measurement.md`) — a
-  small, single-page sample, stated as such, and a same-day re-run
-  under load scored lower with only safe no-picks (see the same
-  file); deterministic rungs
+  inventory, the pick is schema-validated, a majority of three
+  calls must agree, the agreed element must plausibly match the
+  intent, code builds the selector, and every use is gated and
+  written to the audit log before it runs. It is off by default
+  (mock provider). Measured live on this machine over three rounds
+  of five trials per model: median 5/5, range 5–5, 15/15 total per
+  model on the one test page rungs 1–4 cannot solve
+  (`docs/rung5-measurement.md`) — a small, single-page sample,
+  stated as such; an earlier same-day re-run under heavy load with
+  the previous two-call rule scored lower with only safe no-picks
+  (see the same file). Deterministic rungs
   1–4 still carry every control in the sandbox, including Shop C's
   rotating button labels, and when rung 5 cannot help the ladder
   gives up cleanly rather than guessing.
@@ -298,13 +334,16 @@ The weaknesses this pass set out to close, and what actually happened:
 ## Layout
 
 ```
-job.yml               the standing order (sandbox)
+job.yml               the standing order (sandbox, strict mode)
 job-partial.yml       hub stocked by 2 of 3 shops - Keenable assist fires
 job-blind.yml         the standing order against the blind-drift shop
-job-real.yml          documents the real-world practice-store run
-src/cartpilot/        agent: controller, browser tool layer, safety gate,
-                      injection scanner, extraction, comparison, reports,
-                      dashboard, CLI, proxy relay for external runs
+job-pricewatch.yml    real practice stores via adapters, price-watch mode
+job-real.yml          the script-driven practice-store segment's record
+DEMO.md               shot list + one-command demo flows (no video yet)
+src/cartpilot/        agent: controller, storefront adapters, browser
+                      tool layer, safety gate, injection scanner,
+                      extraction, comparison, reports, dashboard, CLI,
+                      proxy relay for external runs
 sandbox_shops/        the three seeded supplier shops (Flask)
 trappack/             official-case adapter + TrapMart (own traps W1-W11)
 tests/                pytest suite (unit + live browser)

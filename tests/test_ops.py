@@ -341,3 +341,71 @@ def test_loop_guard_uses_dom_state():
     assert [guard.visit(page) for _ in range(3)] == [False, False, False]
     assert guard.visit(page) is True  # 4th identical state = loop
     assert guard.visit(FakePage("<html>different</html>")) is False
+
+
+def test_vault_login_path_is_per_supplier():
+    import os
+    from cartpilot.safety.vault import Vault
+    os.environ["SAUCEDEMO_USER"] = "standard_user"
+    os.environ["SAUCEDEMO_PASSWORD"] = "practice-pw"
+    try:
+        v = Vault([{"name": "saucedemo",
+                    "base_url": "https://www.saucedemo.com",
+                    "login_path": "/"}])
+        creds = v.get("saucedemo")
+        assert creds is not None
+        assert creds.login_url == "https://www.saucedemo.com/"
+        v2 = Vault([{"name": "saucedemo",
+                     "base_url": "https://www.saucedemo.com"}])
+        assert v2.get("saucedemo").login_url == \
+            "https://www.saucedemo.com/login"
+    finally:
+        del os.environ["SAUCEDEMO_USER"]
+        del os.environ["SAUCEDEMO_PASSWORD"]
+
+
+def test_extract_records_is_gated(tmp_path):
+    from cartpilot.browser.session import BrowserSession
+    from cartpilot.safety.audit import AuditLog
+    from cartpilot.safety.budget import Budget
+    from cartpilot.safety.gate import Gate
+    from cartpilot.safety.killswitch import KillSwitch
+    from cartpilot.safety.vault import Vault
+    from cartpilot.tools.browser_tools import BrowserTools
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    gate = Gate(audit=audit, kill=KillSwitch(tmp_path), budget=Budget({}),
+                allow_domains=["localhost"], allow_actions=["extract"],
+                run_id="t-extract")
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class _H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"<ul><li class='i'>a $1</li>" \
+                   b"<li class='i'>b $2</li></ul>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), _H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with BrowserSession(headless=True) as session:
+        # Position the page on an allowlisted origin directly (the
+        # gate under test guards the extract action, not this goto).
+        session.page.goto(
+            f"http://localhost:{server.server_port}/")
+        tools = BrowserTools(session.page, gate=gate,
+                             screenshots_dir=tmp_path / "shots",
+                             run_id="t-extract", vault=Vault([]))
+        records = tools.extract_records(
+            "() => [...document.querySelectorAll('.i')]"
+            ".map(e => ({t: e.innerText}))", "test listings")
+    server.shutdown()
+    assert [r["t"] for r in records] == ["a $1", "b $2"]
+    lines = (tmp_path / "audit.jsonl").read_text()
+    assert "records:test listings" in lines

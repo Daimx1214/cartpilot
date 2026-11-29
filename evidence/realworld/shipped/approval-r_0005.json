@@ -1,0 +1,18 @@
+{
+  "run": "r_0005",
+  "job": "real-shops-price-watch",
+  "status": "pending",
+  "product": "Sauce Labs Backpack",
+  "quantity": 1,
+  "mode": "price_watch",
+  "winner": "saucedemo",
+  "landed_per_unit": 29.99,
+  "total": 29.99,
+  "cart_verified": true,
+  "unverified": [
+    "shipping unverified (not published)",
+    "stock unverified (not published)",
+    "delivery unverified (not published)"
+  ],
+  "note": "PRICE-WATCH MODE: ranked on unit price only. Unverified for the winner: shipping unverified (not published); stock unverified (not published); delivery unverified (not published). A human must confirm availability and delivery before ordering. Cart verified on saucedemo; the agent proceeded to the checkout page and stopped there - no checkout form was filled and the order-completing control was never clicked. NOT PAID."
+}

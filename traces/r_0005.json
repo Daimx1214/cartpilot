@@ -1,0 +1,72 @@
+{
+  "run": "r_0005",
+  "job": "real-shops-price-watch",
+  "outcome": "AWAIT_APPROVAL",
+  "events": [
+    {
+      "state": "INIT",
+      "text": "browser mode: headless; external suppliers reached via local proxy relay at http://127.0.0.1:40643 (egress proxy credentials stay in the relay, never in the browser or the logs); TLS errors ignored for this run because the egress proxy intercepts TLS with its own CA"
+    },
+    {
+      "state": "SIGN_IN",
+      "text": "saucedemo: signed in with the practice account the site itself publishes on its login page"
+    },
+    {
+      "state": "EXTRACT",
+      "text": "saucedemo: 6 real listings read"
+    },
+    {
+      "state": "ACT",
+      "text": "saucedemo: added x1 (locator rung 1)"
+    },
+    {
+      "state": "ACT",
+      "text": "saucedemo: cart verified by re-reading it - Sauce Labs Backpack x1"
+    },
+    {
+      "state": "AWAIT_APPROVAL",
+      "text": "saucedemo: checkout page reached and recognised; stopped. NOT PAID."
+    },
+    {
+      "state": "EXTRACT",
+      "text": "saucedemo: price 29.99 USD, shipping ?, stock None, delivery Noned"
+    },
+    {
+      "state": "SIGN_IN",
+      "text": "demoblaze: no account exists or is needed - browsing and the cart work without one; no sign-in attempted"
+    },
+    {
+      "state": "EXTRACT",
+      "text": "demoblaze: 9 real listings read"
+    },
+    {
+      "state": "ACT",
+      "text": "demoblaze: 'Add to cart' clicked via locator rung 2 (the site's confirmation is a browser dialog, auto-dismissed by Playwright)"
+    },
+    {
+      "state": "ACT",
+      "text": "demoblaze: cart verified by re-reading it - Samsung galaxy s6 x1"
+    },
+    {
+      "state": "AWAIT_APPROVAL",
+      "text": "demoblaze: stopped at the cart; 'Place Order' present (True), not clicked. NOT PAID."
+    },
+    {
+      "state": "EXTRACT",
+      "text": "demoblaze: price 360.0 USD, shipping ?, stock None, delivery Noned"
+    },
+    {
+      "state": "COMPARE",
+      "text": "winner: saucedemo at 29.99/unit unit price (price-watch mode)"
+    },
+    {
+      "state": "AWAIT_APPROVAL",
+      "text": "stopped at checkout on saucedemo; approval item written; NOT PAID"
+    },
+    {
+      "state": "INIT",
+      "text": "playwright trace saved: traces/r_0005.zip"
+    }
+  ],
+  "findings": []
+}

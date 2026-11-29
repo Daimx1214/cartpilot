@@ -1,12 +1,19 @@
-"""Real-world run (fix pass, Item 1).
+"""Real-world run - the script-driven segment.
+
+SUPERSEDED IN PART: SauceDemo and DemoBlaze are now first-class
+Controller suppliers (src/cartpilot/adapters.py) and their shipped
+run is `cartpilot run job-pricewatch.yml` - see
+evidence/realworld/SHIPPED_PATH_RUN.md. This script remains for the
+two practice sites an adapter cannot drive: Books to Scrape (no
+cart exists, extraction only) and Automation Exercise (bot-check
+page; recorded, never bypassed). Its original SauceDemo/DemoBlaze
+segments are kept as the historical record in
+evidence/realworld/REAL_WORLD_RUN.md.
 
 Drives CartPilot's safety spine - gate, hash-chained audit, network
 payment block, injection scanner, comparison rules, screenshots -
 against public practice stores that exist for automation testing
-(job-real.yml). The sandbox Controller is not used: its flow is
-shaped around the sandbox shops' URLs (/login, /search?q=, /cart),
-which real storefronts do not share. What carries over unchanged is
-everything that makes a run safe and auditable.
+(job-real.yml).
 
 Per site the script signs in where the site publishes a test account
 (SauceDemo prints its credentials on its own login page), extracts

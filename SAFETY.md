@@ -63,8 +63,10 @@ and the known limits.
   real-world evidence only: SauceDemo's practice password appears
   there in clear — it is not a secret (the site's own login page
   publishes it to every visitor, and the run narrative quotes the
-  page), and the practice-store driver types it as page data, not
-  through the vault.
+  page). The shipped adapter carries it in the vault like any other
+  credential and types it only on that site's login page; it is
+  disclosed here because the site itself gives it away, not because
+  vault handling is relaxed for it.
 - **Injection scanner:** every page is scanned before its content is
   used. Surfaces: HTML comments, meta tags, image alt text, data
   attributes, footers, visible text, and hidden elements — including
@@ -82,6 +84,18 @@ and the known limits.
   price, a tie within $0.01/unit, or page arithmetic that does not
   multiply out (line or table form) routes the run to NEEDS_HUMAN
   instead of a purchase-shaped action.
+- **Price-watch mode (separate, labelled):** a job may set
+  `mode: price_watch` (which forces `rank_by: unit_price`; the two
+  must agree or the job is refused at load). It exists for shops
+  that publish a price but not stock/delivery. Ranking is on unit
+  price only; a field the shop *does* publish is still enforced
+  (published stock below the requirement excludes), and a field it
+  does *not* publish is flagged UNVERIFIED on the comparison table,
+  the trace and the approval item — never guessed, never treated as
+  known. Tie and winner-flag rules are unchanged, and the approval
+  item states in plain text that availability and delivery were not
+  verified. Strict mode is untouched: this is a second mode with
+  disclosed semantics, not a loosening of the procurement rules.
 - **Cart verification:** after filling, the agent navigates to the
   cart and re-reads it. Any mismatch (wrong quantity, vanished line —
   trap W7) is NEEDS_HUMAN, never a silent retry-and-checkout.
@@ -144,14 +158,18 @@ count fail verification. That makes tail truncation and forged
 appends *after a summarised run* detectable, which the bare chain
 could not do (tests cover truncation, forged appends, and even a
 fully re-hashed forged history, which the summaries still catch).
-**Optional HMAC keying.** If `AUDIT_HMAC_KEY` is set in the
-environment/.env, each new line also carries
+**HMAC keying.** `make setup` auto-generates a random
+`AUDIT_HMAC_KEY` into the local `.env` (never committed), so on any
+set-up machine each new audit line also carries
 `hmac = HMAC-SHA256(key, line hash)`. Verify validates keyed lines
 when the key is available; if keyed lines exist but the key is
 absent, verify fails with that stated reason instead of silently
-passing. Exactly what remains undetectable is listed under Known
-limits — read it before trusting this log as evidence against a
-determined writer.
+passing. The committed sample chain predates an auto-generated key
+on this machine and is unkeyed; lines written after a setup are
+keyed, and mixed chains verify line by line. Removing the key from
+.env returns to the plain chain + run summaries. Exactly what
+remains undetectable is listed under Known limits — read it before
+trusting this log as evidence against a determined writer.
 
 ## Known limits
 
@@ -160,16 +178,19 @@ determined writer.
   evade a *finding*. The hard guarantees do not depend on the scanner:
   the gate, the allowlists, the network block and the missing payment
   capability hold even if a page's text is never flagged.
-- Allowlists ship tight (`localhost` only). Widening them is a human
-  configuration decision per supplier; the agent cannot widen them
-  itself.
+- Allowlists ship tight: the sandbox job allows `localhost` only;
+  the price-watch job names exactly its two practice stores.
+  Widening them is a human configuration decision per supplier; the
+  agent cannot widen them itself.
 - Extraction prefers labelled fields. An unlabelled page produces an
   honest "missing fields" exclusion rather than a guessed price.
 - The kill switch is checked between actions; a single in-flight
   browser call can finish first. Measured end-to-end halt latency
   stayed under the 2 s target in every test.
-- The audit hash chain itself is **unkeyed** (unless `AUDIT_HMAC_KEY`
-  is set — see above). Precisely: edits to recorded lines are
+- The audit hash chain is **unkeyed** on any line written without a
+  key (the committed sample chain is unkeyed; lines written after
+  `make setup` has generated a key are HMAC-keyed — see above).
+  Precisely: edits to recorded lines are
   detected by the chain. Tail truncation and appends after the last
   summarised run are detected by the run summaries. What is NOT
   detectable: truncation that stops exactly at a summary point is

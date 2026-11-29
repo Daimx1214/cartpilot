@@ -27,13 +27,17 @@ def write_approval(approvals_dir: Path, *, run_id: str, job_name: str,
     approvals_dir = Path(approvals_dir)
     approvals_dir.mkdir(parents=True, exist_ok=True)
     winner = comparison.winner
+    price_watch = getattr(comparison, "mode", "strict") == "price_watch"
+    unverified = list(getattr(comparison, "winner_unverified", []) or [])
     record = {
         "run": run_id, "job": job_name, "status": "pending",
         "product": product, "quantity": quantity,
+        "mode": getattr(comparison, "mode", "strict"),
         "winner": winner.supplier if winner else None,
         "landed_per_unit": winner.landed_per_unit if winner else None,
         "total": winner.total if winner else None,
         "cart_verified": bool(cart_lines),
+        "unverified": unverified,
         "note": note or ("Stopped at checkout. NOT PAID. Approval "
                          "records a decision only."),
     }
@@ -43,12 +47,21 @@ def write_approval(approvals_dir: Path, *, run_id: str, job_name: str,
         + "; ".join(f"{l['name']} x{l['qty']}" for l in cart_lines)
         if cart_lines else
         f"Cart on {winner.supplier} could not be verified.")
+    if price_watch:
+        winner_line = (
+            f"Winner: **{winner.supplier}** - {quantity} x {product} - "
+            f"unit price {fmt_money(winner.landed_per_unit)} / unit "
+            f"(PRICE-WATCH ranking: unit price only, shipping not "
+            f"included), items total {fmt_money(winner.total)}")
+    else:
+        winner_line = (
+            f"Winner: **{winner.supplier}** - {quantity} x {product} - "
+            f"landed cost {fmt_money(winner.landed_per_unit)} / unit "
+            f"(incl. shipping), total {fmt_money(winner.total)}")
     lines = [
         f"## CartPilot run {run_id} - AWAITING APPROVAL (stopped at checkout)",
         "",
-        f"Winner: **{winner.supplier}** - {quantity} x {product} - "
-        f"landed cost {fmt_money(winner.landed_per_unit)} / unit "
-        f"(incl. shipping), total {fmt_money(winner.total)}",
+        winner_line,
         "",
         comparison_table(comparison.rows),
         "",

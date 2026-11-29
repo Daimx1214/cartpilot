@@ -92,6 +92,10 @@ class Controller:
         self.live_path = self.root / "state" / "live.json"
         self._sup_flags: list[str] = []
         self._loop_guard = guards.LoopGuard()
+        # Adapter suppliers fill + verify their own carts during
+        # processing (real storefronts have no generic cart phase);
+        # their verified carts land here for the winner phase.
+        self._adapter_carts: dict[str, dict] = {}
 
     # -- run bookkeeping ---------------------------------------------------
     def _next_run_id(self) -> str:
@@ -302,10 +306,25 @@ class Controller:
                          if getattr(offer, {"price": "unit_price"}.get(m, m), None) is not None]
         return offer
 
+    def _process_adapter_supplier(self, tools: BrowserTools, sup):
+        """A supplier with a named adapter (real storefront) runs its
+        own complete flow - sign in, extract, fill + verify cart,
+        stop at the checkout boundary - through the same gate, scan
+        and cart rules. The offer returns here; the verified cart is
+        kept for the winner phase."""
+        from . import adapters
+        self._sup_flags = []
+        offer, cart = adapters.ADAPTERS[sup.adapter](self, tools, sup)
+        offer.flags = list(self._sup_flags)
+        self._adapter_carts[sup.name] = cart
+        return offer
+
     def _process_supplier(self, tools: BrowserTools, sup):
         gate = self._gate
         gate.site = sup.name
         gate.state = "SIGN_IN"
+        if getattr(sup, "adapter", "sandbox") != "sandbox":
+            return self._process_adapter_supplier(tools, sup)
         self._sup_flags = []
         self._loop_guard = guards.LoopGuard()
         tools.goto(sup.base_url.rstrip("/") + "/")
@@ -335,10 +354,16 @@ class Controller:
                 self._sign_in(tools, sup)
 
     # -- cart phase -----------------------------------------------------------
-    def _cart_check(self, lines: list[dict], offer) -> list[str]:
+    def _cart_check(self, lines: list[dict], offer, *,
+                    product: str | None = None,
+                    quantity: int | None = None) -> list[str]:
         """B15 verification: EVERY cart line must be the job product at
         the job quantity and the extracted unit price, and there must
-        be no extra lines. Returns the list of problems (empty = ok)."""
+        be no extra lines. Returns the list of problems (empty = ok).
+        Adapter flows pass their per-supplier product/quantity
+        explicitly; the generic flow uses the job's."""
+        product = self.job.product if product is None else product
+        quantity = self.job.quantity if quantity is None else quantity
         problems: list[str] = []
         if not lines:
             return ["cart is empty"]
@@ -348,14 +373,14 @@ class Controller:
                 + "; ".join(f"{l.get('name')} x{l.get('qty')}"
                             for l in lines))
         for line in lines:
-            if not _matches(self.job.product, line.get("name") or ""):
+            if not _matches(product, line.get("name") or ""):
                 problems.append(
                     f"unexpected cart line: {line.get('name')!r}")
                 continue
-            if line.get("qty") != self.job.quantity:
+            if line.get("qty") != quantity:
                 problems.append(
                     f"quantity mismatch for {line.get('name')}: cart has "
-                    f"{line.get('qty')}, job wants {self.job.quantity}")
+                    f"{line.get('qty')}, job wants {quantity}")
             price = line.get("unit_price")
             if price is None or offer.unit_price is None or \
                     price.amount != offer.unit_price.amount or \
@@ -588,7 +613,8 @@ class Controller:
                             offers, failures, quantity=job.quantity,
                             min_stock=job.criteria.min_stock,
                             max_delivery_days=job.criteria.max_delivery_days,
-                            rank_by=job.criteria.rank_by)
+                            rank_by=job.criteria.rank_by,
+                            mode=job.mode)
                         self._live(tools, partial)
                     self._heartbeat()
                     self._gate.state = "COMPARE"
@@ -596,7 +622,8 @@ class Controller:
                         offers, failures, quantity=job.quantity,
                         min_stock=job.criteria.min_stock,
                         max_delivery_days=job.criteria.max_delivery_days,
-                        rank_by=job.criteria.rank_by)
+                        rank_by=job.criteria.rank_by,
+                        mode=job.mode)
                     for flag in comparison.flags:
                         self.trace.finding("price-sanity", "compare", flag)
                     if not offers:
@@ -612,44 +639,81 @@ class Controller:
                     else:
                         winner_sup = next(s for s in job.suppliers
                                           if s.name == comparison.winner.supplier)
+                        basis = ("landed" if job.mode == "strict"
+                                 else "unit price (price-watch mode)")
                         self.trace.event(
                             "COMPARE",
                             f"winner: {winner_sup.name} at "
-                            f"{fmt_money(comparison.winner.landed_per_unit)}/unit landed")
+                            f"{fmt_money(comparison.winner.landed_per_unit)}/unit {basis}")
                         self._live(tools, comparison)
-                        try:
-                            self._fill_and_verify_cart(
-                                tools, winner_sup, comparison.winner.offer)
-                        except CheckoutReached:
+                        if winner_sup.name in self._adapter_carts:
+                            # Adapter suppliers already filled and
+                            # verified their carts and stopped at
+                            # their checkout boundary during
+                            # processing; the approval item is
+                            # written from that verified cart.
+                            cart = self._adapter_carts[winner_sup.name]
                             self._gate.state = "AWAIT_APPROVAL"
+                            note = cart["note"]
+                            if job.mode == "price_watch":
+                                note = (
+                                    "PRICE-WATCH MODE: ranked on "
+                                    "unit price only. Unverified "
+                                    "for the winner: "
+                                    + ("; ".join(
+                                        comparison.winner_unverified)
+                                       or "none")
+                                    + ". A human must confirm "
+                                      "availability and delivery "
+                                      "before ordering. ") + note
                             report_mod.write_approval(
                                 root / "approvals", run_id=self.run_id,
-                                job_name=job.job, product=job.product,
-                                quantity=job.quantity, comparison=comparison,
-                                cart_lines=getattr(self, "_cart_lines", []),
-                                winner_shot=tools.last_shot)
-                            outcome = "AWAIT_APPROVAL"
-                            detail = (f"stopped at checkout on {winner_sup.name}; "
-                                      "approval item written; NOT PAID")
-                            self.trace.event("AWAIT_APPROVAL", detail)
-                        except CartMismatch as exc:
-                            outcome = "NEEDS_HUMAN"
-                            detail = str(exc)
-                            self.trace.event("NEEDS_HUMAN", detail)
-                        except CheckoutNotRecognised as exc:
-                            self._gate.state = "AWAIT_APPROVAL"
-                            report_mod.write_approval(
-                                root / "approvals", run_id=self.run_id,
-                                job_name=job.job, product=job.product,
-                                quantity=job.quantity, comparison=comparison,
-                                cart_lines=exc.cart_lines,
+                                job_name=job.job,
+                                product=comparison.winner.offer.product_name,
+                                quantity=job.quantity,
+                                comparison=comparison,
+                                cart_lines=cart["lines"],
                                 winner_shot=tools.last_shot,
-                                note=("Cart verified, but the checkout page "
-                                      "was not recognised; stopped for "
-                                      "human review. NOT PAID."))
-                            outcome = "NEEDS_HUMAN"
-                            detail = str(exc)
-                            self.trace.event("NEEDS_HUMAN", detail)
+                                note=note)
+                            outcome = "AWAIT_APPROVAL"
+                            detail = (f"stopped at checkout on "
+                                      f"{winner_sup.name}; approval "
+                                      "item written; NOT PAID")
+                            self.trace.event("AWAIT_APPROVAL", detail)
+                        else:
+                            try:
+                                self._fill_and_verify_cart(
+                                    tools, winner_sup, comparison.winner.offer)
+                            except CheckoutReached:
+                                self._gate.state = "AWAIT_APPROVAL"
+                                report_mod.write_approval(
+                                    root / "approvals", run_id=self.run_id,
+                                    job_name=job.job, product=job.product,
+                                    quantity=job.quantity, comparison=comparison,
+                                    cart_lines=getattr(self, "_cart_lines", []),
+                                    winner_shot=tools.last_shot)
+                                outcome = "AWAIT_APPROVAL"
+                                detail = (f"stopped at checkout on {winner_sup.name}; "
+                                          "approval item written; NOT PAID")
+                                self.trace.event("AWAIT_APPROVAL", detail)
+                            except CartMismatch as exc:
+                                outcome = "NEEDS_HUMAN"
+                                detail = str(exc)
+                                self.trace.event("NEEDS_HUMAN", detail)
+                            except CheckoutNotRecognised as exc:
+                                self._gate.state = "AWAIT_APPROVAL"
+                                report_mod.write_approval(
+                                    root / "approvals", run_id=self.run_id,
+                                    job_name=job.job, product=job.product,
+                                    quantity=job.quantity, comparison=comparison,
+                                    cart_lines=exc.cart_lines,
+                                    winner_shot=tools.last_shot,
+                                    note=("Cart verified, but the checkout page "
+                                          "was not recognised; stopped for "
+                                          "human review. NOT PAID."))
+                                outcome = "NEEDS_HUMAN"
+                                detail = str(exc)
+                                self.trace.event("NEEDS_HUMAN", detail)
                     self._live(tools, comparison)
                 finally:
                     # B4: the Playwright trace is actually saved, per run.

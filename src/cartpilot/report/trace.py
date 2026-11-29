@@ -69,5 +69,7 @@ def comparison_table(rows) -> str:
         status = row.status if row.status != "excluded" else f"excluded: {row.reason}"
         if row.status == "failed":
             status = f"FAILED: {row.reason}"
+        if getattr(row, "unverified", None):
+            status += " (" + "; ".join(row.unverified) + ")"
         lines.append(f"| {row.supplier} | {price} | {ship} | {stock} | {dlv} | {landed} | {status} |")
     return "\n".join(lines)

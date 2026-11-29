@@ -171,9 +171,14 @@ class BrowserTools:
         self._wait_brief(200)
         pending.finish("ok", self._screenshot())
 
-    def type_credentials(self, supplier: str) -> None:
+    def type_credentials(self, supplier: str, *,
+                         user_css: str | None = None,
+                         pw_css: str | None = None) -> None:
         """B24: the password is typed ONLY on this supplier's own login URL.
-        Any other page - however convincing - gets a refusal and a finding."""
+        Any other page - however convincing - gets a refusal and a finding.
+        Real storefronts label their fields differently, so an adapter
+        may pass CSS hints for its own login form; the URL binding and
+        the gating are unchanged."""
         creds = self.vault.get(supplier)
         if creds is None:
             raise GateDenied(f"no credentials configured for {supplier}")
@@ -185,15 +190,18 @@ class BrowserTools:
             raise GateDenied(
                 f"refused to type credentials for {supplier} on {url} "
                 f"(login page is {creds.login_url})")
-        user_found = locators.find(self.page, "input", "Email",
-                                   css_fallback="input[type='email'], input[name='username']")
+        user_found = locators.find(
+            self.page, "input", "Email",
+            css_fallback=user_css or
+            "input[type='email'], input[name='username']")
         pending = self.gate.begin("type", url,
                                   f"username <- {mask_email(creds.username)}",
                                   rung=user_found.rung)
         user_found.locator.fill(creds.username)
         pending.finish("ok", self._screenshot())
-        pw_found = locators.find(self.page, "input", "Password",
-                                 css_fallback="input[type='password']")
+        pw_found = locators.find(
+            self.page, "input", "Password",
+            css_fallback=pw_css or "input[type='password']")
         pending = self.gate.begin("type", url, "password <- ***",
                                   rung=pw_found.rung)
         pw_found.locator.fill(creds.password)
@@ -233,6 +241,20 @@ class BrowserTools:
         pending.finish("ok" if offer.complete() else
                        f"missing: {','.join(offer.missing)}", shot)
         return offer
+
+    def extract_records(self, js: str, description: str) -> list:
+        """Gated read-only extraction for storefronts whose listings
+        are not shaped like the sandbox parser expects (real-shop
+        adapters). The JS is written in THIS codebase (adapters.py),
+        never taken from the page; it only reads the DOM. The call
+        passes the gate as an `extract` action and is audited like
+        every other extraction."""
+        pending = self.gate.begin("extract", self.page.url,
+                                  f"records:{description}", count_step=False)
+        shot = self._screenshot()
+        records = self.page.evaluate(js)
+        pending.finish(f"{len(records)} record(s)", shot)
+        return records
 
     def extract_cart(self) -> list[dict]:
         pending = self.gate.begin("extract", self.page.url, "cart",
