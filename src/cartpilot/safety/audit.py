@@ -28,6 +28,22 @@ Two reinforcements on top of the plain chain:
   absent, verification FAILS with that fact reported - an unkeyed
   check is never silently passed off as a keyed one. Forged appends
   without the key fail HMAC validation outright.
+- **Run anchors.** Summaries alone share one file tree with the
+  audit log, so a writer who rewrites the audit file AND every
+  summary consistently defeats them. At the same moments a summary
+  is written (run end, approval decision), one line is also
+  appended to a separate anchors file next to the audit file
+  (`audit.anchors.jsonl`): the run id, the chain state it pins
+  (final seq + hash + line count), a timestamp - and the anchors
+  are themselves hash-chained to each other, so editing an anchor
+  breaks the anchor chain. Verification checks every anchor point
+  against the audit chain. The anchors file is committed to git
+  with the run evidence, which is what gives it force: rewriting
+  audit + summaries + anchors consistently is still possible for
+  someone who can also rewrite the git history - anchoring raises
+  the forgery from "edit two files" to "rewrite the repository's
+  history", it does not make forgery impossible. Stated plainly:
+  this is anchoring, not a signature.
 """
 from __future__ import annotations
 
@@ -180,7 +196,102 @@ def write_run_summary(audit_path: Path, run_id: str,
               "audit_lines": total, "run_lines": run_lines, "ts": _now()}
     out = target_dir / f"{run_id}.summary.json"
     out.write_text(json.dumps(record, indent=2))
+    append_anchor(audit_path, record)
     return out
+
+
+def anchors_path(audit_path: Path) -> Path:
+    """The anchors file lives next to the audit file it pins:
+    audit/audit.jsonl -> audit/audit.anchors.jsonl. It deliberately
+    does NOT live in the summaries directory: the point is a second
+    location a forger must also rewrite (and, once committed, a
+    second git history)."""
+    audit_path = Path(audit_path)
+    return audit_path.with_name(audit_path.stem + ".anchors.jsonl")
+
+
+def append_anchor(audit_path: Path, record: dict) -> Path:
+    """Append one hash-chained anchor pinning the chain state a run
+    summary just recorded. Raises on a corrupt anchors file rather
+    than chaining onto damage silently - verification reports the
+    corruption and a human decides."""
+    path = anchors_path(audit_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    seq, prev = 0, "GENESIS"
+    if path.exists():
+        for raw in path.read_text().splitlines():
+            if not raw.strip():
+                continue
+            try:
+                last = json.loads(raw)
+                seq = int(last["anchor_seq"])
+                prev = str(last["anchor"])
+            except (json.JSONDecodeError, KeyError, TypeError,
+                    ValueError) as exc:
+                raise ValueError(
+                    f"anchors file {path.name} is corrupt - refusing "
+                    "to chain a new anchor onto damaged history") from exc
+    body = {"anchor_seq": seq + 1, "run": record.get("run"),
+            "audit_seq": record.get("audit_seq"),
+            "audit_hash": record.get("audit_hash"),
+            "audit_lines": record.get("audit_lines"),
+            "ts": _now(), "prev_anchor": prev}
+    body["anchor"] = _line_hash(body)
+    with path.open("a") as fh:
+        fh.write(json.dumps(body) + "\n")
+    return path
+
+
+def _check_anchors(path: Path, lines: list[dict]) -> tuple[str | None, int]:
+    """Validate the anchors file: its own hash chain must be
+    intact, and every anchored (seq, hash) point must still exist
+    verbatim in the audit chain. Returns (failure, anchors_seen);
+    a missing anchors file is not a failure (chains written before
+    anchoring have none) - it simply means this check has nothing
+    to add beyond the chain and the summaries."""
+    target = anchors_path(path)
+    if not target.exists():
+        return None, 0
+    anchors: list[dict] = []
+    for raw in target.read_text().splitlines():
+        if not raw.strip():
+            continue
+        try:
+            anchors.append(json.loads(raw))
+        except json.JSONDecodeError:
+            return (f"anchor file {target.name} is unreadable - an "
+                    "anchor line is not valid JSON", len(anchors))
+    if not anchors:
+        return None, 0
+    by_seq = {int(line.get("seq", 0)): line for line in lines}
+    prev = "GENESIS"
+    for pos, a in enumerate(anchors, 1):
+        if int(a.get("anchor_seq", 0)) != pos:
+            return (f"anchor {pos}: anchor_seq out of order - the "
+                    "anchors file was edited or reordered", pos)
+        if a.get("prev_anchor") != prev:
+            return (f"anchor {pos}: prev_anchor mismatch - the "
+                    "anchors file was edited or reordered", pos)
+        body = {k: v for k, v in a.items() if k != "anchor"}
+        if _line_hash(body) != a.get("anchor"):
+            return (f"anchor {pos}: anchor hash mismatch - the "
+                    "anchor record was altered", pos)
+        seq = int(a.get("audit_seq", 0))
+        if seq:
+            line = by_seq.get(seq)
+            if line is None:
+                return (f"anchor for run {a.get('run')}: audit line "
+                        f"seq {seq} is MISSING - history was "
+                        "truncated or rewritten after that run was "
+                        "anchored", pos)
+            if line.get("hash") != a.get("audit_hash"):
+                return (f"anchor for run {a.get('run')}: hash at "
+                        f"seq {seq} no longer matches the anchor - "
+                        "history was altered at or before that "
+                        "point (audit and summaries may both have "
+                        "been rewritten; the anchor was not)", pos)
+        prev = str(a["anchor"])
+    return None, len(anchors)
 
 
 def _check_summaries(path: Path, lines: list[dict],
@@ -226,11 +337,11 @@ def _check_summaries(path: Path, lines: list[dict],
 
 def verify(path: Path, summaries_dir: Path | None = None
            ) -> tuple[bool, int, str]:
-    """Recompute the chain, validate HMAC keying, and cross-check run
-    summaries. Returns (ok, lines_checked, message). `ok` covers all
-    three; the message ALSO reports any quarantined corruption
-    preserved next to the file, so a recovered file never quietly
-    passes as pristine."""
+    """Recompute the chain, validate HMAC keying, cross-check run
+    summaries, and validate the run anchors. Returns (ok,
+    lines_checked, message). `ok` covers all four; the message ALSO
+    reports any quarantined corruption preserved next to the file,
+    so a recovered file never quietly passes as pristine."""
     path = Path(path)
     if not path.exists():
         return False, 0, f"audit file not found: {path}"
@@ -269,9 +380,14 @@ def verify(path: Path, summaries_dir: Path | None = None
     summary_error = _check_summaries(path, lines, summaries_dir)
     if summary_error:
         return False, count, summary_error
+    anchor_error, anchor_count = _check_anchors(path, lines)
+    if anchor_error:
+        return False, count, anchor_error
     msg = "chain intact"
     if keyed:
         msg += f"; {keyed} HMAC-keyed line(s) validated"
+    if anchor_count:
+        msg += f"; {anchor_count} run anchor(s) validated"
     q = quarantined_lines(path)
     if q:
         msg += (f"; PLUS {q} quarantined corrupt line(s) preserved in "

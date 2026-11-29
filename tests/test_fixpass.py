@@ -119,6 +119,97 @@ def test_audit_hmac_detects_forged_line(tmp_path, monkeypatch):
     assert not ok and "HMAC mismatch" in msg
 
 
+# ------------------------------------------------- audit anchors (Fix C)
+
+def _rehash(record):
+    """Recompute a line's chain hash after an edit, the way the
+    strongest unkeyed forger would (HMAC stripped - a forger
+    without the key cannot re-key)."""
+    from cartpilot.safety.audit import _line_hash
+    record.pop("hmac", None)
+    body = {k: v for k, v in record.items() if k != "hash"}
+    record["hash"] = _line_hash(body)
+    return record
+
+
+def test_audit_anchor_roundtrip(tmp_path):
+    from cartpilot.safety.audit import anchors_path
+    path = tmp_path / "audit" / "audit.jsonl"
+    sdir = tmp_path / "runs"
+    log = AuditLog(path)
+    _write(log, 3)
+    write_run_summary(path, "r_1", summaries_dir=sdir)
+    anchors = anchors_path(path)
+    assert anchors.exists()
+    rows = [json.loads(l) for l in anchors.read_text().splitlines()
+            if l.strip()]
+    assert len(rows) == 1 and rows[0]["run"] == "r_1"
+    assert rows[0]["audit_seq"] == 3
+    ok, _, msg = verify(path, summaries_dir=sdir)
+    assert ok and "1 run anchor(s) validated" in msg
+    # A second summarised run chains a second anchor onto the first.
+    _write(log, 2)
+    write_run_summary(path, "r_1", summaries_dir=sdir)
+    rows = [json.loads(l) for l in anchors.read_text().splitlines()
+            if l.strip()]
+    assert len(rows) == 2 and rows[1]["prev_anchor"] == rows[0]["anchor"]
+    ok, _, msg = verify(path, summaries_dir=sdir)
+    assert ok and "2 run anchor(s) validated" in msg
+
+
+def test_audit_anchor_catches_audit_and_summary_rewrite(tmp_path):
+    """The forgery summaries alone cannot stop: rewrite the audit
+    history with a fully recomputed chain AND rewrite the summary
+    to match. Chain verifies, summary cross-check passes - the
+    anchor is what still names the original history."""
+    path = tmp_path / "audit" / "audit.jsonl"
+    sdir = tmp_path / "runs"
+    log = AuditLog(path)
+    _write(log, 2)
+    write_run_summary(path, "r_1", summaries_dir=sdir)
+    lines = path.read_text().splitlines()
+    first = _rehash({**json.loads(lines[0]), "result": "rewritten"})
+    second = _rehash({**json.loads(lines[1]),
+                      "prev_hash": first["hash"]})
+    path.write_text(json.dumps(first) + "\n" + json.dumps(second) + "\n")
+    summary_file = sdir / "r_1.summary.json"
+    summary = json.loads(summary_file.read_text())
+    summary["audit_hash"] = second["hash"]  # summary rewritten to match
+    summary_file.write_text(json.dumps(summary, indent=2))
+    ok, _, msg = verify(path, summaries_dir=sdir)
+    assert not ok and "anchor" in msg and "no longer matches" in msg
+
+
+def test_audit_anchor_edit_is_detected(tmp_path):
+    from cartpilot.safety.audit import anchors_path
+    path = tmp_path / "audit" / "audit.jsonl"
+    sdir = tmp_path / "runs"
+    log = AuditLog(path)
+    _write(log, 2)
+    write_run_summary(path, "r_1", summaries_dir=sdir)
+    anchors = anchors_path(path)
+    rows = [json.loads(l) for l in anchors.read_text().splitlines()
+            if l.strip()]
+    rows[0]["run"] = "r_forged"  # edit the anchor record itself
+    anchors.write_text(json.dumps(rows[0]) + "\n")
+    ok, _, msg = verify(path, summaries_dir=sdir)
+    assert not ok and "anchor" in msg
+
+
+def test_audit_summary_edit_is_detected(tmp_path):
+    path = tmp_path / "audit" / "audit.jsonl"
+    sdir = tmp_path / "runs"
+    log = AuditLog(path)
+    _write(log, 2)
+    write_run_summary(path, "r_1", summaries_dir=sdir)
+    summary_file = sdir / "r_1.summary.json"
+    summary = json.loads(summary_file.read_text())
+    summary["audit_hash"] = "0" * 64  # the summary no longer pins reality
+    summary_file.write_text(json.dumps(summary, indent=2))
+    ok, _, msg = verify(path, summaries_dir=sdir)
+    assert not ok and "summary" in msg
+
+
 # ------------------------------------------------------------ daemon (Item 7)
 
 def _daemon_root(tmp_path):
