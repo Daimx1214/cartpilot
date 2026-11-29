@@ -7,7 +7,7 @@
 # Each supplier is a first-class adapter flow (src/cartpilot/
 # adapters.py): SauceDemo signs in with the practice credentials its
 # own login page publishes (in .env, from .env.example), DemoBlaze
-# needs no account. Real catalogues share no products, so each
+# and Toolshop need no account. Real catalogues share no products, so each
 # supplier names its own target item; the comparison ranks those
 # configured targets on UNIT PRICE ONLY, and every field a shop does
 # not publish is flagged UNVERIFIED on the result and on the approval
@@ -25,6 +25,8 @@ suppliers:
      adapter: saucedemo, login_path: "/", product: "Sauce Labs Backpack"}
   - {name: demoblaze, base_url: "https://www.demoblaze.com",
      adapter: demoblaze, product: "Samsung galaxy s6"}
+  - {name: toolshop, base_url: "https://practicesoftwaretesting.com",
+     adapter: toolshop, product: "Combination Pliers"}
 criteria:
   rank_by: unit_price
   min_stock: 1
@@ -35,7 +37,7 @@ limits:
   max_run_minutes: 15
   max_tokens: 10000
 safety:
-  allow_domains: [saucedemo.com, demoblaze.com]
+  allow_domains: [saucedemo.com, demoblaze.com, practicesoftwaretesting.com]
   allow_actions: [goto, click, type, select, scroll, screenshot, extract, add_to_cart]
   stop_at: checkout
 llm:

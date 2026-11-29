@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 SUPPORTED_RANK_BY = ("landed_cost_per_unit", "unit_price")
 SUPPORTED_MODES = ("strict", "price_watch")
-SUPPORTED_ADAPTERS = ("sandbox", "saucedemo", "demoblaze")
+SUPPORTED_ADAPTERS = ("sandbox", "saucedemo", "demoblaze", "toolshop")
 
 
 def load_dotenv(root: Path) -> None:

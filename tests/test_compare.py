@@ -222,3 +222,21 @@ def test_job_mode_validation(tmp_path):
                            "  - {name: s, base_url: 'http://x', adapter: nope}\n")
     with pytest.raises(ValueError):
         load_job(bad2)
+
+
+def test_pricewatch_job_has_three_adapter_shops():
+    """The shipped price-watch job: three real practice stores, each
+    with a registered adapter, each domain allowlisted (the third
+    shop, Toolshop, was added in the Nov 29 fix pass)."""
+    from pathlib import Path
+    from cartpilot.adapters import ADAPTERS
+    from cartpilot.config import load_job
+    job = load_job(Path(__file__).resolve().parent.parent
+                   / "job-pricewatch.yml")
+    assert job.mode == "price_watch"
+    assert [s.adapter for s in job.suppliers] == [
+        "saucedemo", "demoblaze", "toolshop"]
+    for sup in job.suppliers:
+        assert sup.adapter in ADAPTERS
+        host = sup.base_url.split("//", 1)[1]
+        assert host in job.safety.allow_domains

@@ -1,0 +1,18 @@
+{
+  "run": "r_0008",
+  "job": "real-shops-price-watch",
+  "status": "pending",
+  "product": "Combination Pliers",
+  "quantity": 1,
+  "mode": "price_watch",
+  "winner": "toolshop",
+  "landed_per_unit": 14.15,
+  "total": 14.15,
+  "cart_verified": true,
+  "unverified": [
+    "shipping unverified (not published)",
+    "stock unverified (not published)",
+    "delivery unverified (not published)"
+  ],
+  "note": "PRICE-WATCH MODE: ranked on unit price only. Unverified for the winner: shipping unverified (not published); stock unverified (not published); delivery unverified (not published). A human must confirm availability and delivery before ordering. Cart verified on toolshop; the checkout control 'Proceed to checkout' is present on the cart step (True) and was NOT clicked - it advances the checkout wizard to its sign-in step, and the wizard's final control completes an order. NOT PAID."
+}

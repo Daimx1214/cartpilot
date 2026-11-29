@@ -9,20 +9,27 @@ tool layer, the same page scanner, and the same cart-verification
 rules as the generic flow. Nothing here touches the browser except
 through BrowserTools; nothing here can pay (no such tool exists).
 
-The two adapters below target public automation-practice stores:
+The adapters below target public automation-practice stores:
 - saucedemo.com: Sauce Labs' demo store. Its login page PRINTS the
   accepted practice usernames and the shared password; the vault
   carries them like any other credential pair (from .env), and they
   are typed only on the site's own login page (its root).
 - demoblaze.com: a demo store with no accounts at all - browsing and
   the cart need no sign-in, and none is attempted.
+- practicesoftwaretesting.com ("Toolshop"): a practice store run
+  for software-testing education. Browsing and the cart need no
+  account; its checkout wizard demands one at its second step,
+  which is exactly where this adapter stops (it never gets there -
+  it stops on the cart step, naming the control that would advance
+  the wizard). Some product cards carry a qualitative "Out of
+  stock" badge, but the shop publishes no stock count, no delivery
+  days and no pre-checkout shipping.
 
-Both stores publish a price and nothing else the strict comparison
-needs (no stock, no delivery days; DemoBlaze no shipping either).
-Their offers therefore carry those fields as missing: excluded under
-strict mode, and under price-watch mode ranked on unit price with
-the missing fields disclosed as unverified. The fields are never
-guessed.
+All three stores publish a price and nothing else the strict
+comparison needs. Their offers therefore carry those fields as
+missing: excluded under strict mode, and under price-watch mode
+ranked on unit price with the missing fields disclosed as
+unverified. The fields are never guessed.
 """
 from __future__ import annotations
 
@@ -258,7 +265,112 @@ def process_demoblaze(ctrl, tools, sup):
     return offer, {"lines": lines, "note": note}
 
 
+# ---------------------------------------------------------------------
+# Toolshop (practicesoftwaretesting.com)
+# ---------------------------------------------------------------------
+
+_TOOLSHOP_LISTINGS_JS = """() => [...document.querySelectorAll('a[href^="/product/"]')].map(a => {
+    const lines = (a.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean);
+    return {name: lines[0] || null,
+            price: lines.find(l => /^\\$[\\d,]+\\.\\d{2}$/.test(l)) || null,
+            out_of_stock: lines.some(l => /out of stock/i.test(l)),
+            href: a.getAttribute('href')}; })"""
+
+_TOOLSHOP_CART_JS = """() => {
+    const titles = [...document.querySelectorAll('[data-test="product-title"]')].map(e => e.innerText.trim());
+    const qtys = [...document.querySelectorAll('[data-test="product-quantity"]')].map(e => e.value ?? e.innerText);
+    const prices = [...document.querySelectorAll('[data-test="product-price"]')].map(e => e.innerText.trim());
+    return titles.map((name, i) => ({name, qty: qtys[i], price: prices[i]})); }"""
+
+_TOOLSHOP_PROCEED_JS = """() => [{present: !!document.querySelector('[data-test="proceed-1"]'),
+    label: document.querySelector('[data-test="proceed-1"]')?.innerText?.trim() || null}]"""
+
+
+def process_toolshop(ctrl, tools, sup):
+    page = tools.page
+    gate = ctrl._gate
+    _long_timeouts(tools)
+    base = sup.base_url.rstrip("/")
+    product = _target(ctrl, sup)
+    gate.state = "SIGN_IN"
+    tools.goto(base + "/")
+    try:
+        page.wait_for_selector("a[href^='/product/']", timeout=45000)
+    except Exception:
+        raise SupplierFailed(sup.name, "product grid never rendered")
+    tools.dismiss_overlays()
+    ctrl._scan_page(tools, sup.name)
+    ctrl.trace.event("SIGN_IN", f"{sup.name}: no account exists or is "
+                                "needed for browsing and the cart - "
+                                "none was attempted; the checkout "
+                                "wizard demands one at its second "
+                                "step, which is the boundary this run "
+                                "stops before")
+    gate.state = "EXTRACT"
+    listings = tools.extract_records(_TOOLSHOP_LISTINGS_JS,
+                                     "product grid")
+    ctrl.trace.event("EXTRACT", f"{sup.name}: {len(listings)} real "
+                                f"listings read")
+    offer = Offer(supplier=sup.name, product_url=page.url)
+    href = None
+    for item in listings:
+        if (item.get("name") or "").strip() == product:
+            offer.product_name = product
+            offer.unit_price = _money(item.get("price") or "")
+            href = item.get("href")
+            if item.get("out_of_stock"):
+                raise SupplierFailed(
+                    sup.name, f"target product {product!r} is marked "
+                              "out of stock on its card")
+    if offer.unit_price is None or not href:
+        raise SupplierFailed(sup.name,
+                             f"target product {product!r} not listed")
+    _finish_offer(offer)
+    gate.state = "ACT"
+    tools.goto(base + href)
+    try:
+        page.wait_for_selector("[data-test='add-to-cart']",
+                               timeout=45000)
+    except Exception:
+        raise SupplierFailed(sup.name, "buy control never rendered")
+    rung = tools.add_to_cart(ctrl.job.quantity)
+    ctrl.trace.event("ACT", f"{sup.name}: added x{ctrl.job.quantity} "
+                            f"(locator rung {rung})")
+    # The cart is step 1 of the /checkout wizard.
+    tools.goto(base + "/checkout")
+    try:
+        page.wait_for_selector("[data-test='product-title']",
+                               timeout=45000)
+    except Exception:
+        raise SupplierFailed(sup.name, "cart contents never rendered")
+    ctrl._scan_page(tools, sup.name)
+    raw = tools.extract_records(_TOOLSHOP_CART_JS, "cart contents")
+    lines = [{"name": (r.get("name") or "").strip(),
+              "qty": int(r["qty"]) if str(r.get("qty", "")).strip().isdigit()
+                     else None,
+              "unit_price": _money(r.get("price") or "",
+                                    offer.unit_price.currency
+                                    if offer.unit_price else "USD")}
+             for r in raw if (r.get("name") or "").strip()]
+    _verify_cart(ctrl, tools, sup, offer, lines, product)
+    probe = tools.extract_records(_TOOLSHOP_PROCEED_JS,
+                                  "checkout control probe")
+    present = bool(probe and probe[0].get("present"))
+    label = (probe[0].get("label") if probe else None) or "Proceed to checkout"
+    note = (f"Cart verified on {sup.name}; the checkout control "
+            f"{label!r} is present on the cart step ({present}) and "
+            "was NOT clicked - it advances the checkout wizard to "
+            "its sign-in step, and the wizard's final control "
+            "completes an order. NOT PAID.")
+    ctrl.trace.event("AWAIT_APPROVAL",
+                     f"{sup.name}: stopped at the cart step of the "
+                     f"checkout wizard; {label!r} present "
+                     f"({present}), not clicked. NOT PAID.")
+    return offer, {"lines": lines, "note": note}
+
+
 ADAPTERS = {
     "saucedemo": process_saucedemo,
     "demoblaze": process_demoblaze,
+    "toolshop": process_toolshop,
 }

@@ -35,10 +35,10 @@ for shops that publish only a price — ranked on unit price, with
 unpublished fields flagged UNVERIFIED on the table, trace and
 approval item (published bounds still enforced; tie/flag rules
 unchanged). Real storefronts are first-class suppliers via
-adapters (`src/cartpilot/adapters.py`): SauceDemo and DemoBlaze run
-through the ordinary Controller in `job-pricewatch.yml` (recorded
-run `r_0005`, AWAIT_APPROVAL, evidence
-`evidence/realworld/SHIPPED_PATH_RUN.md`).
+adapters (`src/cartpilot/adapters.py`): SauceDemo, DemoBlaze and
+Toolshop run through the ordinary Controller in
+`job-pricewatch.yml` (recorded runs `r_0005` and `r_0008`,
+AWAIT_APPROVAL, evidence `evidence/realworld/SHIPPED_PATH_RUN.md`).
 
 ## Stack and models
 

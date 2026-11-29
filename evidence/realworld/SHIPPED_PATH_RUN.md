@@ -49,3 +49,32 @@ The earlier script-driven run (extraction-only and blocked sites:
 Books to Scrape, Automation Exercise) remains documented in
 REAL_WORLD_RUN.md; the script is retained for those two sites,
 which have no cart for an adapter to drive.
+
+## Update, same day: a third adapter shop (run r_0008)
+
+The same shipped command, after the Toolshop adapter landed:
+
+```
+python3 -m cartpilot.cli run job-pricewatch.yml --force
+-> run r_0008: AWAIT_APPROVAL - stopped at checkout on toolshop;
+   approval item written; NOT PAID
+```
+
+- **Toolshop** (practicesoftwaretesting.com): no account exists or
+  is needed for browsing and the cart, and none was attempted; read
+  9 real listings, added the Combination Pliers (locator rung 1),
+  verified the cart by re-reading it (Combination Pliers x1,
+  $14.15), and stopped on the cart step of the checkout wizard -
+  the "Proceed to checkout" control was present and NOT clicked
+  (it advances the wizard to its sign-in step; the wizard's final
+  control is what completes an order).
+- The price-watch comparison now spans three real shops:
+  toolshop $14.15 vs saucedemo $29.99 vs demoblaze $360.00 ->
+  winner toolshop. Shipping, stock and delivery days remain
+  UNVERIFIED for all three - none of the shops publishes them
+  before checkout, and they are never guessed.
+
+Artefacts: `trace-r_0008.md` / `trace-r_0008.json` and
+`approval-r_0008.md` / `approval-r_0008.json` in the same folder;
+the run is also in the project audit chain (`audit/audit.jsonl`,
+run r_0008; summary `runs/r_0008.summary.json`).
