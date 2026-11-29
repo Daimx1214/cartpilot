@@ -236,7 +236,9 @@ def test_pricewatch_job_has_three_adapter_shops():
     assert job.mode == "price_watch"
     assert [s.adapter for s in job.suppliers] == [
         "saucedemo", "demoblaze", "toolshop"]
+    from cartpilot.safety.allowlist import domain_allowed
     for sup in job.suppliers:
         assert sup.adapter in ADAPTERS
-        host = sup.base_url.split("//", 1)[1]
-        assert host in job.safety.allow_domains
+        # The gate's own check: host equals an allowlisted domain or
+        # is a subdomain of one (www.saucedemo.com vs saucedemo.com).
+        assert domain_allowed(sup.base_url, job.safety.allow_domains)
