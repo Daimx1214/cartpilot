@@ -80,6 +80,10 @@
 <script src="config.js"></script>
 <script>
 const API = window.CARTPILOT_API_BASE || '';
+/* Account session: the token saved by the main page rides along. */
+const CP_TOKEN = (() => { try { return localStorage.getItem('cp-token'); } catch (e) { return null; } })();
+const _cpFetch = window.fetch.bind(window);
+window.fetch = (u, o) => { o = o || {}; o.headers = Object.assign({}, o.headers, CP_TOKEN ? { 'Authorization': 'Bearer ' + CP_TOKEN } : {}); return _cpFetch(u, o); };
 function render(s) {
   document.getElementById('state').textContent =
     (s.live.run || 'no run') + ' - ' + (s.live.state || 'IDLE') +
@@ -151,7 +155,7 @@ document.getElementById('resetBtn').onclick = async () => {
 // for browsers/proxies where the stream cannot stay open.
 let streaming = false;
 try {
-  const es = new EventSource(API + '/api/stream');
+  const es = new EventSource(API + '/api/stream?token=' + encodeURIComponent(CP_TOKEN || ''));
   es.onmessage = e => { streaming = true; render(JSON.parse(e.data)); };
   es.onerror = () => { if (!streaming) setInterval(refresh, 1500); };
 } catch (e) { setInterval(refresh, 1500); }

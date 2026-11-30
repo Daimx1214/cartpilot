@@ -38,6 +38,10 @@
 <script src="config.js"></script>
 <script>
 const API = window.CARTPILOT_API_BASE || '';
+/* Account session: the token saved by the main page rides along. */
+const CP_TOKEN = (() => { try { return localStorage.getItem('cp-token'); } catch (e) { return null; } })();
+const _cpFetch = window.fetch.bind(window);
+window.fetch = (u, o) => { o = o || {}; o.headers = Object.assign({}, o.headers, CP_TOKEN ? { 'Authorization': 'Bearer ' + CP_TOKEN } : {}); return _cpFetch(u, o); };
 let lines = [], idx = 0, timer = null;
 async function loadRuns() {
   const r = await fetch(API + '/api/runs'); const runs = await r.json();

@@ -261,6 +261,50 @@
              font-size: 13.5px; }
   .imgnote.show { display: block; }
   .scrim { display: none; }
+
+  /* ---------- Auth gate ---------- */
+  .authgate { position: fixed; inset: 0; z-index: 100; display: none;
+              align-items: center; justify-content: center; padding: 16px;
+              background: var(--sidebar); overflow-y: auto; }
+  .authgate.show { display: flex; }
+  .authcard { background: var(--card); border: 1px solid var(--border);
+              border-radius: 18px; box-shadow: var(--shadow);
+              width: 100%; max-width: 400px; padding: 26px 24px; }
+  .authcard .logo { margin: 0 auto 10px; width: 44px; height: 44px;
+                    font-size: 24px; border-radius: 12px; }
+  .authcard h2 { text-align: center; margin: 4px 0 2px; font-size: 21px; }
+  .authcard .tag { text-align: center; color: var(--secondary);
+                   font-size: 13.5px; margin-bottom: 16px; }
+  .authtabs { display: flex; background: var(--user); border-radius: 999px;
+              padding: 3px; gap: 2px; margin-bottom: 16px; }
+  .authtabs button { flex: 1; border: 0; background: transparent;
+                     color: var(--secondary); border-radius: 999px;
+                     padding: 8px 0; font-size: 14.5px; font-weight: 700;
+                     cursor: pointer; }
+  .authtabs button.active { background: var(--accent); color: #fff; }
+  .authcard label { display: block; font-size: 13px; font-weight: 700;
+                    color: var(--secondary); margin: 10px 0 4px; }
+  .authcard input { width: 100%; border: 1px solid var(--border);
+                    background: var(--input); color: var(--text);
+                    border-radius: 12px; padding: 11px 13px;
+                    font-size: 15.5px; font-family: inherit; outline: 0; }
+  .authcard input:focus { border-color: var(--accent); }
+  .authgo { width: 100%; margin-top: 18px; background: var(--accent);
+            color: #fff; border: 0; border-radius: 12px; padding: 13px;
+            font-size: 16px; font-weight: 800; cursor: pointer;
+            min-height: 50px; }
+  .authgo:disabled { opacity: .55; cursor: wait; }
+  .autherr { display: none; background: var(--bad-soft); color: var(--bad);
+             border-radius: 10px; padding: 9px 12px; font-size: 14px;
+             margin-top: 14px; }
+  .autherr.show { display: block; }
+  .demobox { margin-top: 18px; background: var(--ok-soft);
+             border-radius: 12px; padding: 11px 13px; font-size: 13.5px; }
+  .demobox code { font-weight: 700; }
+  .logoutbtn { background: transparent; border: 1px solid var(--border);
+               color: var(--bad); border-radius: 9px; padding: 4px 10px;
+               font-size: 12.5px; font-weight: 700; cursor: pointer;
+               margin-left: auto; flex: 0 0 auto; }
   .dots span { animation: blink 1.2s infinite; font-weight: 800; }
   .dots span:nth-child(2) { animation-delay: .2s; }
   .dots span:nth-child(3) { animation-delay: .4s; }
@@ -284,6 +328,37 @@
 </style>
 </head>
 <body>
+<div class="authgate" id="authGate">
+  <div class="authcard">
+    <div class="logo">C</div>
+    <h2>CartPilot</h2>
+    <div class="tag">Your AI shopping agent — log in to shop.<br>
+      New here? Create a free account in 10 seconds.</div>
+    <div class="authtabs">
+      <button id="tabLogin" class="active">Log in</button>
+      <button id="tabSignup">Sign up</button>
+    </div>
+    <div id="nameField" style="display:none">
+      <label for="authName">Your name</label>
+      <input id="authName" type="text" autocomplete="name"
+             placeholder="e.g. Ayesha Khan">
+    </div>
+    <label for="authEmail">Email</label>
+    <input id="authEmail" type="email" autocomplete="email"
+           placeholder="you@example.com">
+    <label for="authPass">Password</label>
+    <input id="authPass" type="password" autocomplete="current-password"
+           placeholder="At least 6 characters">
+    <div class="autherr" id="authErr"></div>
+    <button class="authgo" id="authGo">Log in</button>
+    <div class="demobox"><b>Just looking?</b> Use the demo account — it
+      already has shopping history:<br>
+      Email: <code>demo@cartpilot.test</code><br>
+      Password: <code>demo1234</code>
+      <button class="chip" id="demoFill" style="margin-top:8px">Fill these in for me</button>
+    </div>
+  </div>
+</div>
 <div class="app">
   <div class="scrim" id="scrim"></div>
 
@@ -319,11 +394,12 @@
         <a href="replay">Replay</a>
       </div>
       <div class="profile">
-        <div class="avatar">D</div>
+        <div class="avatar" id="avatarInit">?</div>
         <div>
-          <div class="who">Shopper</div>
-          <div class="what">Sandbox demo · test stores only</div>
+          <div class="who" id="whoName">Not logged in</div>
+          <div class="what" id="whoMail">Sandbox demo · test stores only</div>
         </div>
+        <button class="logoutbtn" id="logoutBtn" style="display:none">Log out</button>
       </div>
     </div>
   </aside>
@@ -340,6 +416,11 @@
     <div class="killbanner" id="killbanner">
       <span>Kill switch is ON — the agent is stopped.</span>
       <button id="resetBtn" style="display:none">Reset kill switch</button>
+    </div>
+    <div class="killbanner" id="connBanner"
+         style="background:var(--warn-bg); color:var(--warn-ink)">
+      <span>⚠ Can't reach the server right now — it may be off or the
+        network is slow. Retrying on its own…</span>
     </div>
 
     <div class="scroll" id="scroll">
@@ -421,6 +502,139 @@
 <script>
 const API = window.CARTPILOT_API_BASE || '';
 const $ = id => document.getElementById(id);
+
+/* ---------------- Accounts ----------------
+   The session token lives in localStorage ('cp-token') and rides
+   on every API call as a Bearer header. No token (or a 401) means
+   the login gate covers the page — the chat behind it is never
+   usable logged-out. */
+let authToken = null;
+let authUser = null;
+try { authToken = localStorage.getItem('cp-token'); } catch (e) {}
+function setSession(token, user) {
+  authToken = token; authUser = user;
+  try {
+    if (token) localStorage.setItem('cp-token', token);
+    else localStorage.removeItem('cp-token');
+  } catch (e) {}
+  if (user) {
+    $('whoName').textContent = user.name;
+    $('whoMail').textContent = user.email;
+    $('avatarInit').textContent = (user.name || '?').trim()[0].toUpperCase();
+    $('logoutBtn').style.display = '';
+  }
+}
+function showAuth(msg) {
+  if (msg) { $('authErr').textContent = msg; $('authErr').classList.add('show'); }
+  $('authGate').classList.add('show');
+}
+function hideAuth() {
+  $('authGate').classList.remove('show');
+  $('authErr').classList.remove('show');
+}
+/* One fetch wrapper for the whole page: attaches the session,
+   retries a few times when the server cannot be reached at all
+   (a sleeping tunnel answers slowly, not never), and sends the
+   user back to the login gate on a 401. */
+let serverDownShown = false;
+async function api(path, opts, tries) {
+  opts = opts || {}; tries = tries == null ? 3 : tries;
+  let lastErr = null;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const headers = Object.assign({}, opts.headers || {});
+      if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
+      const r = await fetch(API + path,
+                            Object.assign({}, opts, { headers }));
+      if (r.status === 401 && !path.startsWith('/api/auth/')) {
+        setSession(null, null);
+        showAuth('Your session has ended — please log in again.');
+        throw new Error('unauthorized');
+      }
+      if (serverDownShown) {
+        serverDownShown = false;
+        $('connBanner').classList.remove('show');
+      }
+      return r;
+    } catch (e) {
+      if (e.message === 'unauthorized') throw e;
+      lastErr = e;
+      if (i < tries - 1)
+        await new Promise(res => setTimeout(res, 900 * (i + 1)));
+    }
+  }
+  if (!serverDownShown) {
+    serverDownShown = true;
+    $('connBanner').classList.add('show');
+  }
+  throw lastErr || new Error('network');
+}
+let authMode = 'login';
+function setAuthMode(mode) {
+  authMode = mode;
+  $('tabLogin').classList.toggle('active', mode === 'login');
+  $('tabSignup').classList.toggle('active', mode === 'signup');
+  $('nameField').style.display = mode === 'signup' ? '' : 'none';
+  $('authGo').textContent = mode === 'signup' ? 'Create my account' : 'Log in';
+  $('authPass').setAttribute('autocomplete',
+    mode === 'signup' ? 'new-password' : 'current-password');
+  $('authErr').classList.remove('show');
+}
+$('tabLogin').onclick = () => setAuthMode('login');
+$('tabSignup').onclick = () => setAuthMode('signup');
+$('demoFill').onclick = () => {
+  setAuthMode('login');
+  $('authEmail').value = 'demo@cartpilot.test';
+  $('authPass').value = 'demo1234';
+  $('authGo').focus();
+};
+$('authGo').onclick = async () => {
+  const email = $('authEmail').value.trim();
+  const password = $('authPass').value;
+  const name = $('authName').value.trim();
+  $('authErr').classList.remove('show');
+  if (!email || !password || (authMode === 'signup' && !name)) {
+    $('authErr').textContent = 'Please fill in every field.';
+    $('authErr').classList.add('show');
+    return;
+  }
+  $('authGo').disabled = true;
+  try {
+    const r = await fetch(API + '/api/auth/' + authMode, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(authMode === 'signup'
+        ? { name, email, password } : { email, password }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      $('authErr').textContent = j.error ||
+        'Something went wrong — please try again.';
+      $('authErr').classList.add('show');
+      return;
+    }
+    setSession(j.token, j.user);
+    hideAuth();
+    bubble('Welcome' + (authMode === 'signup' ? '' : ' back') + ', ' +
+           j.user.name + '! Write your shopping list below — ' +
+           'for example "20 USB-C cable 2m, 10 HDMI cable 2m" — ' +
+           'and press Run Shopping.');
+    startApp();
+  } catch (e) {
+    $('authErr').textContent = 'Can\u2019t reach the server right now — ' +
+      'it may be switched off or the network is slow. ' +
+      'Wait a moment and try again.';
+    $('authErr').classList.add('show');
+  } finally {
+    $('authGo').disabled = false;
+  }
+};
+$('authPass').addEventListener('keydown', e => {
+  if (e.key === 'Enter') $('authGo').click();
+});
+$('logoutBtn').onclick = async () => {
+  try { await api('/api/auth/logout', { method: 'POST' }, 1); } catch (e) {}
+  setSession(null, null);
+  location.reload();
+};
 const seen = new Set();
 let chatRun = null;
 let historyCache = [];
@@ -735,7 +949,7 @@ const replayCache = {};
 async function loadReplayShots(run) {
   if (replayCache[run]) return replayCache[run];
   try {
-    const r = await fetch(API + '/api/replay/' + run);
+    const r = await api('/api/replay/' + run);
     const lines = await r.json();
     const shots = [];
     (lines || []).forEach(l => { if (l.screenshot) shots.push(l.screenshot); });
@@ -762,6 +976,7 @@ function renderBrowserPanel(s) {
     html += shot
       ? '<img class="shot" src="' + API + '/' + esc(shot) + '?t=' +
         encodeURIComponent(live.updated || shot) +
+        '&token=' + encodeURIComponent(authToken || '') +
         '" alt="The agent\u2019s browser, live">'
       : '<p class="sub">The browser is starting…</p>';
     html += '</div>';
@@ -775,7 +990,9 @@ function renderBrowserPanel(s) {
       html += '<p class="sub">Loading this run\u2019s step screenshots…</p>';
     } else if (shots.length) {
       html += '<div class="filmstrip">' + shots.map(p =>
-        '<img src="' + API + '/' + esc(p) + '" alt="step screenshot">').join('') +
+        '<img src="' + API + '/' + esc(p) + '?token=' +
+        encodeURIComponent(authToken || '') +
+        '" alt="step screenshot">').join('') +
         '</div><p class="sub">Every frame is a screenshot the agent\u2019s ' +
         'own browser took during this run. ' +
         '<a href="replay">Open the full replay</a></p>';
@@ -798,7 +1015,7 @@ function renderBrowserPanel(s) {
 /* ---------------- History / list views ---------------- */
 async function loadHistory() {
   try {
-    const r = await fetch(API + '/api/history');
+    const r = await api('/api/history', {}, 1);
     if (!r.ok) return;  // transient failure: keep the last good data
     const data = await r.json();
     if (!data || !Array.isArray(data.history)) return;
@@ -920,6 +1137,7 @@ function render(s) {
   });
   renderBrowserPanel(s);
   renderLiveCards(s);
+  noteRunFinished(s);
 
   const rs = s.run_status || {};
   const cs = s.completion_status || {};
@@ -942,17 +1160,52 @@ function render(s) {
   }
 }
 let lastHistoryLoad = 0;
+let wasBusy = false;
+function noteRunFinished(s) {
+  // One friendly summary per finished run: anything on the list
+  // that NO shop sells is named plainly, with what the shops do
+  // sell — never silence, never a strange error.
+  const rs = s.run_status || {};
+  const busy = !!rs.running ||
+    ((s.completion_status || {}).state === 'running');
+  const justFinished = wasBusy && !busy && chatRun &&
+    rs.run === chatRun && !seen.has('notfound|' + chatRun);
+  wasBusy = busy;
+  if (!justFinished) return;
+  seen.add('notfound|' + chatRun);
+  const byProduct = {};
+  (s.live.comparison || []).forEach(c => (c.lines || []).forEach(l => {
+    const key = (l.product || '').toLowerCase();
+    if (!key) return;
+    byProduct[key] = byProduct[key] || { name: l.product, ok: false };
+    if (!l.problem) byProduct[key].ok = true;
+  }));
+  const missing = Object.values(byProduct).filter(x => !x.ok)
+    .map(x => x.name);
+  if (missing.length) {
+    bubble('One more thing: these items are not sold in our test ' +
+           'shops, so they were not bought: ' + missing.join(', ') +
+           '. Our shops sell tech accessories — cables, USB hubs, ' +
+           'chargers, mice and keyboards. Everything else on your ' +
+           'list was shopped normally.', 'warn');
+  }
+}
 async function refresh() {
   try {
-    const r = await fetch(API + '/api/state');
+    const r = await api('/api/state', {}, 1);
     noteData(await r.json());
-  } catch (e) { /* page stays up between polls */ }
+  } catch (e) { /* banner shows; the next poll tries again */ }
 }
 async function decide(run, decision) {
   try {
-    const r = await fetch(API + '/approvals/' + run + '/' + decision,
-                          { method: 'POST' });
+    const r = await api('/approvals/' + run + '/' + decision,
+                        { method: 'POST' });
     const j = await r.json();
+    if (!r.ok) {
+      bubble('That did not work: ' + (j.error || 'please try again.'),
+             'err');
+      return;
+    }
     if (decision === 'approved' && j.completion_started)
       bubble('Approval recorded. Completing the order on the sandbox ' +
              'store now — watch the card below for the store\u2019s own ' +
@@ -965,16 +1218,18 @@ async function decide(run, decision) {
   refresh();
 }
 $('kill').onclick = async () => {
-  await fetch(API + '/kill', { method: 'POST' });
+  try { await api('/kill', { method: 'POST' }, 1); } catch (e) {}
   bubble('Stop Agent pressed — the kill switch is engaged. The agent ' +
          'halts at its next step (usually instantly).', 'err');
   refresh();
 };
 $('resetBtn').onclick = async () => {
-  await fetch(API + '/api/reset-kill', { method: 'POST' }); refresh();
+  try { await api('/api/reset-kill', { method: 'POST' }, 1); } catch (e) {}
+  refresh();
 };
 $('setResetBtn').onclick = async () => {
-  await fetch(API + '/api/reset-kill', { method: 'POST' }); refresh();
+  try { await api('/api/reset-kill', { method: 'POST' }, 1); } catch (e) {}
+  refresh();
 };
 $('attachBtn').onclick = () => {
   $('imgNote').classList.toggle('show');
@@ -991,7 +1246,7 @@ async function submitList() {
   bubble(text, 'user');
   $('listInput').value = '';
   try {
-    const r = await fetch(API + '/api/run', {
+    const r = await api('/api/run', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ list_text: text }) });
     const j = await r.json();
@@ -999,14 +1254,22 @@ async function submitList() {
       bubble('List accepted. Shopping now — every step below is a real ' +
              'action the agent takes.');
     } else if (r.status === 400 && j.errors) {
-      bubble('I could not read that list:\n• ' + j.errors.join('\n• ') +
+      bubble('I could not read part of that list:\n• ' +
+             j.errors.join('\n• ') +
              '\nFix those lines and send again — I never guess quantities.',
              'err');
+    } else if (r.status === 409) {
+      bubble('A shopping run is already going — wait for it to finish, ' +
+             'then send your list again.', 'warn');
     } else {
       bubble('Could not start: ' + (j.error || ('HTTP ' + r.status)), 'err');
     }
   } catch (e) {
-    bubble('Could not reach the server.', 'err');
+    if (e.message !== 'unauthorized')
+      bubble('I can\u2019t reach the CartPilot server right now — it ' +
+             'may be switched off, or the network is slow. I retried ' +
+             'a few times. Please wait a little and press ' +
+             'Run Shopping again.', 'err');
   }
   refresh();
 }
@@ -1016,11 +1279,16 @@ $('listInput').addEventListener('keydown', e => {
 });
 
 // Greeting (empty state) — shown once, before any run.
-bubble('Hi! I\u2019m CartPilot, your AI shopping agent. Write a shopping ' +
-       'list below — with a quantity for each item — and press ' +
-       'Run Shopping. I\u2019ll visit the sandbox supplier stores, compare ' +
-       'the whole basket on total cost, fill the winner\u2019s cart, verify ' +
-       'it, and stop at checkout for your approval.');
+bubble('Hi! I\u2019m CartPilot, your AI shopping agent.\n' +
+       'How it works, in 3 simple steps:\n' +
+       '1. Write your list below — a quantity for each item, like ' +
+       '"20 USB-C cable 2m, 10 HDMI cable 2m".\n' +
+       '2. Press Run Shopping — I visit the test shops, compare the ' +
+       'whole basket, and fill the best shop\u2019s cart.\n' +
+       '3. I stop at checkout — nothing is paid until YOU press ' +
+       'APPROVE SANDBOX ORDER.\n' +
+       'Our test shops sell tech accessories: cables, USB hubs, ' +
+       'chargers, mice and keyboards.');
 const chips = document.createElement('div');
 chips.className = 'chips';
 [['20 USB-C cable 2m, 10 HDMI cable 2m'],
@@ -1045,27 +1313,53 @@ $('chat').appendChild(chips);
 // advance identically on either transport, on any network.
 let lastDataAt = Date.now();
 let pollTimer = null;
+let liveStarted = false;
 function noteData(s) { lastDataAt = Date.now(); render(s); }
 function startPolling() {
   if (pollTimer) return;
   pollTimer = setInterval(refresh, 1500);
   refresh();
 }
-try {
-  const es = new EventSource(API + '/api/stream');
-  es.onmessage = e => {
-    try { noteData(JSON.parse(e.data)); } catch (err) {}
-  };
-  es.onerror = () => startPolling();
-} catch (e) { startPolling(); }
-setInterval(() => {
-  if (Date.now() - lastDataAt > 5000) startPolling();
-}, 1000);
-// Sidebar counts and sessions come from real run data — load them on
-// page load in their own right, not only as a side effect of a
-// stream event that may never arrive.
-loadHistory();
-refresh();
+function startLive() {
+  if (liveStarted) return;
+  liveStarted = true;
+  try {
+    const es = new EventSource(API + '/api/stream?token=' +
+                               encodeURIComponent(authToken || ''));
+    es.onmessage = e => {
+      try { noteData(JSON.parse(e.data)); } catch (err) {}
+    };
+    es.onerror = () => startPolling();
+  } catch (e) { startPolling(); }
+  setInterval(() => {
+    if (Date.now() - lastDataAt > 5000) startPolling();
+  }, 1000);
+}
+function startApp() {
+  // Sidebar counts and sessions come from real run data — load them
+  // on login in their own right, not only as a side effect of a
+  // stream event that may never arrive.
+  loadHistory();
+  refresh();
+  startLive();
+}
+/* Boot: a saved session is checked with the server. Valid → into
+   the app. Missing/expired → the login gate, nothing behind it. */
+(async function boot() {
+  if (!authToken) { showAuth(); return; }
+  try {
+    const r = await fetch(API + '/api/auth/me', {
+      headers: { 'Authorization': 'Bearer ' + authToken } });
+    if (!r.ok) throw new Error('expired');
+    const j = await r.json();
+    setSession(authToken, j.user);
+    hideAuth();
+    startApp();
+  } catch (e) {
+    setSession(null, null);
+    showAuth('Please log in to continue.');
+  }
+})();
 </script>
 </body>
 </html>
