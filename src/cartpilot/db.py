@@ -114,7 +114,7 @@ def _changed(conn: sqlite3.Connection, path: Path) -> float | None:
         return None
     row = conn.execute(
         "SELECT mtime FROM sync_meta WHERE path = ?",
-        (str(path))).fetchone()
+        (str(path),)).fetchone()
     if row is not None and row["mtime"] == mtime:
         return None
     return mtime
