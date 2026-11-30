@@ -187,9 +187,12 @@ def get_user_by_email(conn: sqlite3.Connection, email: str):
 
 def verify_login(conn: sqlite3.Connection, email: str, password: str):
     """The user row when email+password match, else None. The hash
-    comparison is constant-time."""
+    comparison is constant-time, and an unknown email costs the
+    same PBKDF2 work as a wrong password — the response time must
+    not reveal whether the account exists."""
     row = get_user_by_email(conn, email)
     if row is None:
+        hash_password(password, "00" * 16)  # dummy work, same cost
         return None
     _, digest = hash_password(password, row["pw_salt"])
     if not hmac.compare_digest(digest, row["pw_hash"]):

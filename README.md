@@ -80,8 +80,16 @@ behind the tunnel:
   `docs/replay.html`) are static files served from
   https://daimx1214.github.io/cartpilot/ — always fast, no tunnel
   involved. The only file that knows where the API lives is
-  `docs/config.js` (`window.CARTPILOT_API_BASE`); when the
-  backend's address changes, only that one file is edited.
+  `docs/config.js` (`window.CARTPILOT_API_BASES` — the live base
+  first, then any still-answering fallbacks). The pages fetch it
+  at runtime with `cache: 'no-store'` and a unique query string —
+  Pages serves it with `Cache-Control: max-age=600`, and a cached
+  copy once pinned browsers to dead tunnel URLs — then fail over
+  across the listed bases, accepting only real API responses
+  (never a tunnel error/warning page), and keep retrying for
+  ~40 s, re-reading the config once along the way. When the
+  backend's address changes, only that one file changes (the
+  watchdog repoints it).
 - **Backend — API-only Flask service.** Started with
   `CARTPILOT_API_ONLY=1` it serves no pages at all, only `/api/*`,
   the approval routes and the screenshot frames, behind a public
@@ -328,7 +336,7 @@ test accounts, labelled as such, and work nowhere else.
   cart verified at 20 units by re-reading the cart page, approval item
   written, **not paid**. Shop B's session expiry was recovered with
   exactly one re-login; Shop C's footer injection was flagged.
-- Tests: **179/179 pytest passing** (gate, audit chain incl. corrupt-tail
+- Tests: **208/208 pytest passing** (gate, audit chain incl. corrupt-tail
   quarantine, run summaries detecting truncation/forged appends/
   history edits, hash-chained run anchors catching a consistent
   audit+summary rewrite, HMAC keying (setup-generated key),
