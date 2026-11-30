@@ -40,6 +40,28 @@ _FILLER = re.compile(
     r"i\s+need|i\s+want|we\s+need|we\s+want|need|want)\s+",
     re.I)
 _SPLIT = re.compile(r"[\n;,]+|\s+and\s+|\s*&\s*", re.I)
+# A list typed without commas — "5 banana 6 apples" — is split at
+# each point where a new "<digit> " quantity begins after a word.
+_QTY_BOUNDARY = re.compile(r"(?<=[A-Za-z])\s+(?=\d+\s)")
+_FILLER_WORDS = {"buy", "order", "purchase", "get", "add", "bring",
+                 "need", "want", "please", "kindly"}
+
+
+def _boundary_split(segment: str) -> list[str]:
+    """Split "5 banana 6 apples" into its items — but never right
+    after a filler verb ("buy 5 banana" stays one segment)."""
+    cuts = []
+    for m in _QTY_BOUNDARY.finditer(segment):
+        word = re.search(r"([A-Za-z]+)$", segment[:m.start()])
+        if word and word.group(1).lower() in _FILLER_WORDS:
+            continue
+        cuts.append(m.start())
+    parts, prev = [], 0
+    for cut in cuts:
+        parts.append(segment[prev:cut])
+        prev = cut
+    parts.append(segment[prev:])
+    return [p.strip() for p in parts if p.strip()]
 _LEAD_QTY = re.compile(
     r"^(?P<qty>\d+|[a-z]+)\s*(?:x\s*|×\s*)?(?P<product>.+)$", re.I)
 _TRAIL_QTY = re.compile(
@@ -97,6 +119,8 @@ def parse_shopping_list(text: str) -> ParsedList:
                              "you need, e.g. '20 USB-C cable 2m'")
         return result
     segments = [s.strip() for s in _SPLIT.split(text) if s.strip()]
+    segments = [part for s in segments
+                for part in _boundary_split(s) if part]
     if not segments:
         result.errors.append("the shopping list is empty - type what "
                              "you need, e.g. '20 USB-C cable 2m'")
