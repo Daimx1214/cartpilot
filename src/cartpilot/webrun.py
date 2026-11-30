@@ -95,14 +95,13 @@ def run_sandbox_demo(root: Path, list_text: str | None = None) -> dict:
         })
     assert_sandbox_job(job)
 
-    from sandbox_shops.run_shops import start_shops, stop_shops, wait_ready
-    servers = start_shops()
+    from sandbox_shops.run_shops import ensure_shops, stop_shops
+    servers = ensure_shops()
     try:
-        if not wait_ready():
-            raise RuntimeError("sandbox shops did not come up on 8101-8103")
         return Controller(root, job, force=True, headless=True).run()
     finally:
-        stop_shops(servers)
+        if servers:
+            stop_shops(servers)
 
 
 class DemoRunner:
@@ -149,7 +148,11 @@ class DemoRunner:
                 "outcome": result.get("outcome"),
                 "detail": result.get("detail") or result.get("reason"),
             }
-        except Exception as exc:  # surfaced in the UI, never swallowed
+        except BaseException as exc:  # surfaced in the UI, never swallowed
+            # BaseException, not Exception: werkzeug answers a busy
+            # port with SystemExit, and a thread that dies without
+            # updating this status leaves every later run refused
+            # as "already in progress" forever.
             update = {"error": f"{type(exc).__name__}: {exc}"}
         with self._lock:
             self._status.update(update)

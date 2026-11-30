@@ -58,11 +58,8 @@ def _ensure_shops() -> None:
     repo = Path(__file__).resolve().parents[2]
     if str(repo) not in sys.path:
         sys.path.insert(0, str(repo))
-    from sandbox_shops.run_shops import start_shops, wait_ready
-    if wait_ready(timeout=1.5):
-        return
-    start_shops()
-    wait_ready()
+    from sandbox_shops.run_shops import ensure_shops
+    ensure_shops()
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
 
@@ -397,7 +394,7 @@ class CompletionRunner:
                      else result.get("status", "failed"))
             with self._lock:
                 self._status = {"state": state, **result}
-        except Exception as exc:  # the thread must never die silently
+        except BaseException as exc:  # the thread must never die silently
             with self._lock:
                 self._status = {"state": "failed", "run": run_id,
                                 "reason": f"{type(exc).__name__}: {exc}"}

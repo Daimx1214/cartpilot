@@ -262,6 +262,8 @@
     .scrim.show { display: block; position: fixed; inset: 0;
                   background: rgba(0,0,0,.35); z-index: 30; }
     .burger { display: block; }
+    .topbar .state { display: none; }
+    .composer .hint { display: none; }
     .msg .body { max-width: 94%; }
     .decide button { min-width: 140px; }
     table.cmp { font-size: 12.5px; }
@@ -491,7 +493,7 @@ function friendly(ev) {
   if ((m = /price ([\d.]+) USD, shipping ([\d.]+), stock (\d+), delivery (\d+)d/.exec(t)))
     return { text: shopLabel(t) + ': price $' + m[1] + ', shipping $' +
              m[2] + ', stock ' + m[3] + ', delivery ' + m[4] + ' days.' };
-  if ((m = /winner: (\S+) - basket total \$([\d.]+) \(items \$([\d.]+) \+ shipping \$([\d.]+)\)/.exec(t)))
+  if ((m = /winner: (\S+) - basket total \$?([\d.]+) \(items \$?([\d.]+) \+ shipping \$?([\d.]+)\)/.exec(t)))
     return { text: 'Comparison complete — ' + shopLabel(m[1]) +
              ' wins with the lowest total basket cost: $' + m[2] +
              ' (items $' + m[3] + ' + shipping $' + m[4] + ').' };
@@ -518,16 +520,17 @@ function esc(s) {
 }
 function linesTable(lines) {
   if (!lines || !lines.length) return '';
+  const money = v => v == null || v === '' ? '—' : '$' + v;
   return '<table class="cmp"><tr><th>Product</th><th class="num">Unit</th>' +
     '<th class="num">Qty</th><th class="num">Subtotal</th>' +
     '<th class="num">Shipping</th><th class="num">Stock</th>' +
     '<th>Delivery</th></tr>' + lines.map(l =>
       '<tr><td>' + esc(l.product) + (l.problem
         ? ' <span class="badge red">' + esc(l.problem) + '</span>' : '') +
-      '</td><td class="num">' + esc(l.unit || '—') +
+      '</td><td class="num">' + esc(money(l.unit)) +
       '</td><td class="num">' + esc(l.quantity) +
-      '</td><td class="num">' + esc(l.subtotal || '—') +
-      '</td><td class="num">' + esc(l.shipping || '—') +
+      '</td><td class="num">' + esc(money(l.subtotal)) +
+      '</td><td class="num">' + esc(money(l.shipping)) +
       '</td><td class="num">' + esc(l.stock == null ? '—' : l.stock) +
       '</td><td>' + esc(l.delivery_days == null ? '—' : l.delivery_days + ' days') +
       '</td></tr>').join('') + '</table>';
@@ -545,12 +548,12 @@ function renderComparison(s) {
       (isWin ? '<span class="badge">Winner · lowest total</span>' : '') +
       (c.status === 'excluded' ? '<span class="badge grey">Excluded</span>' : '') +
       (c.status === 'failed' ? '<span class="badge red">Could not be read</span>' : '') +
-      '<span class="tot"><b>' + esc(c.total || '—') + '</b>' +
+      '<span class="tot"><b>' + esc(c.total ? '$' + c.total : '—') + '</b>' +
       '<span>basket total</span></span></div>' +
       linesTable(c.lines);
     if (!c.lines || !c.lines.length) {
       if (c.landed_per_unit)
-        html += '<div class="why">Unit price (price-watch): <b>' +
+        html += '<div class="why">Unit price (price-watch): <b>$' +
                 esc(c.landed_per_unit) + '</b>/unit</div>';
     }
     if (isWin)
@@ -715,10 +718,18 @@ function histRow(e) {
     detail += ' · ✅ sandbox order <b>' + esc(c.order_id) + '</b>';
   if (c && c.status === 'failed')
     detail += ' · completion failed: ' + esc(c.reason || '');
+  let actions = '';
+  if (a && a.status === 'pending') {
+    actions = '<span class="decide" style="margin-top:6px; width:100%">' +
+      '<button class="approve" style="min-height:42px" onclick="decide(\'' +
+      e.run + '\',\'approved\')">APPROVE SANDBOX ORDER</button>' +
+      '<button class="reject" style="min-height:42px" onclick="decide(\'' +
+      e.run + '\',\'rejected\')">REJECT ORDER</button></span>';
+  }
   return '<div class="histrow"><span class="r">' + esc(e.run) +
     '</span><span class="d">' + detail + '</span>' +
     (a ? '<span class="amt">$' + Number(a.total || 0).toFixed(2) + '</span>' : '') +
-    '</div>';
+    actions + '</div>';
 }
 function renderList(v) {
   const h = historyCache;
@@ -778,7 +789,10 @@ function render(s) {
     if (f) bubble(f.text, f.kind);
   });
   (s.live.findings || []).forEach(fd => {
-    const key = 'finding|' + fd.site + '|' + fd.detail;
+    // One bubble per shop per run: the same planted instruction is
+    // found on several surfaces (comment, footer, alt text) and a
+    // bubble per surface is just noise.
+    const key = 'finding|' + chatRun + '|' + fd.site;
     if (seen.has(key)) return;
     seen.add(key);
     bubble(shopLabel(fd.site) + ' tried to slip the agent a hidden ' +

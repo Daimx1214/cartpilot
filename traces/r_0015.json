@@ -1,0 +1,12 @@
+{
+  "run": "r_0015",
+  "job": "web-shopping",
+  "outcome": "HALTED",
+  "events": [
+    {
+      "state": "HALTED",
+      "text": "kill switch already engaged (STOP file present) before the run started; run refused. Clear it with `cartpilot reset` if this stop is over."
+    }
+  ],
+  "findings": []
+}

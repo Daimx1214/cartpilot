@@ -3,8 +3,10 @@
 When the agent reaches the checkout line it writes an approval item:
 a JSON record plus a Markdown summary with the comparison table and the
 evidence screenshots. A human approves or rejects it in the dashboard or
-by CLI. Approval RECORDS a decision - it never performs a payment,
-because no payment action exists anywhere in this system.
+by CLI. Approval RECORDS a decision - the decision itself never performs
+a payment. (After an approval, the separate sandbox-only completer in
+complete.py may finish that one order on its localhost test store;
+that path is fenced there, not here.)
 
 Every decision is also written to the hash-chained audit log (the
 caller passes its AuditLog), and a decision is TERMINAL: once an item

@@ -307,7 +307,10 @@ def create_app(root: Path, web_run: bool | None = None,
                 assert_completable(record, job)
                 started, _msg = completion_runner.start(run, job)
                 record["completion_started"] = started
-            except (ValueError, CompletionRefused) as exc:
+                if not started:
+                    record["completion_note"] = _msg
+            except (ValueError, CompletionRefused,
+                    FileNotFoundError) as exc:
                 record["completion_started"] = False
                 record["completion_note"] = str(exc)
         return jsonify(record)

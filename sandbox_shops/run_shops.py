@@ -63,6 +63,33 @@ def wait_ready(ports: dict | None = None, timeout: float = 15.0) -> bool:
     return not pending
 
 
+def ensure_shops():
+    """Start the shops unless they are already answering.
+
+    Returns the servers dict when THIS call started them (the
+    caller then owns stopping them), or None when they were
+    already up (owned by someone else - never stop those).
+
+    This dance matters: werkzeug's make_server answers a busy
+    port with SystemExit, which is a BaseException - in a
+    background thread it kills the thread silently and leaves
+    every status flag stuck. Checking first avoids the bind
+    entirely; the SystemExit guard below is the belt to that
+    brace."""
+    if wait_ready(timeout=1.5):
+        return None
+    try:
+        servers = start_shops()
+    except SystemExit:
+        if wait_ready(timeout=3.0):
+            return None  # someone else owns them after all
+        raise RuntimeError("sandbox shops did not come up on "
+                           "8101-8103 (ports busy, owners unknown)")
+    if not wait_ready():
+        raise RuntimeError("sandbox shops did not come up on 8101-8103")
+    return servers
+
+
 def stop_shops(servers: dict) -> None:
     for server in servers.values():
         try:

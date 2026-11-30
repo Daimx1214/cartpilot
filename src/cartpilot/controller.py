@@ -137,7 +137,7 @@ class Controller:
                 "site": self._gate.site if hasattr(self, "_gate") else "",
                 "url": tools.page.url if tools else "",
                 "updated": datetime.now(timezone.utc).isoformat(),
-                "events": self.trace.events[-10:],
+                "events": self.trace.events[-40:],
                 "findings": self.trace.findings[-10:],
                 "latest_screenshot": tools.last_shot if tools else "",
                 "winner": (comparison.winner.supplier
@@ -950,7 +950,26 @@ class Controller:
                                         f"stock {offer.stock}, delivery {offer.delivery_days}d")
                             else:
                                 offer = result
-                                offers.append(offer)
+                                if job.mode == "strict" and \
+                                        len(job.items) == 1:
+                                    # An adapter supplier in a
+                                    # one-item strict job joins the
+                                    # basket comparison under that
+                                    # item (its verified cart is
+                                    # handled in _finish_strict).
+                                    basket_offers[sup.name] = {
+                                        job.items[0].product: offer}
+                                elif job.mode == "strict":
+                                    # Multi-item baskets are a
+                                    # sandbox-supplier capability;
+                                    # say so instead of silently
+                                    # dropping the supplier.
+                                    failures[sup.name] = (
+                                        "adapter supplier: multi-item "
+                                        "basket runs need sandbox "
+                                        "suppliers")
+                                else:
+                                    offers.append(offer)
                                 self.trace.event(
                                     "EXTRACT",
                                     f"{sup.name}: price "

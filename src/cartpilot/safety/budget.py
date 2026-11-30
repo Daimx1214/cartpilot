@@ -1,6 +1,8 @@
 """B25 - Budget limits. Steps, pages, run minutes and LLM tokens are all
-capped by the job file. The money budget is exactly zero, by construction:
-no payment tool exists, so there is nothing to cap.
+capped by the job file. The real-money budget is exactly zero, by
+construction: the only payment-shaped path in the system is the
+sandbox completer spending a test store's fake money (complete.py),
+which no budget here governs and no run can reach.
 """
 from __future__ import annotations
 

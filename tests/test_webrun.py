@@ -226,3 +226,40 @@ def test_complete_endpoint_guards(web_root):
     assert resp.status_code == 400
     assert "not approved" in resp.get_json()["error"]
     assert on.get("/api/complete/status").status_code == 200
+
+
+def test_runner_survives_systemexit_from_run_fn(web_root):
+    """Regression: werkzeug's make_server answers a busy port with
+    SystemExit (a BaseException). A runner thread that lets it
+    escape dies silently and leaves status stuck at running=True -
+    every later run is then refused forever. The runner must
+    surface it as an error and free the slot."""
+    def sys_exit_run(root):
+        raise SystemExit("Address already in use")
+
+    runner = DemoRunner(web_root, run_fn=sys_exit_run)
+    assert runner.start() is True
+    status = _wait_done(runner)
+    assert status["running"] is False
+    assert "SystemExit" in status["error"]
+    # The slot is free again: a new start is accepted.
+    assert runner.start() is True
+    _wait_done(runner)
+
+
+def test_run_sandbox_demo_with_shops_already_up(tmp_path):
+    """The session shops are already running (as on the live
+    instance after a completion started its own): a web run must
+    reuse them, not die binding the ports, and must not stop
+    shops it does not own."""
+    import shutil
+    from cartpilot.webrun import run_sandbox_demo
+    repo = Path(__file__).resolve().parent.parent
+    shutil.copy(repo / "job.yml", tmp_path / "job.yml")
+    result = run_sandbox_demo(tmp_path)
+    assert result["outcome"] == "AWAIT_APPROVAL"
+    # Shops still answer afterwards (not stopped by the run).
+    import urllib.request
+    with urllib.request.urlopen("http://127.0.0.1:8101/",
+                                timeout=5) as resp:
+        assert resp.status == 200
