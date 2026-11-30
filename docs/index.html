@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CartPilot — AI Shopping Agent</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='11' fill='%2310A37F'/%3E%3Cpath d='M9 12.5h4.2l3.1 17.8a2 2 0 0 0 2 1.7h14.9a2 2 0 0 0 2-1.5l2.8-11.7H16.5' stroke='white' stroke-width='3.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='20.5' cy='38.5' r='2.9' fill='white'/%3E%3Ccircle cx='32.5' cy='38.5' r='2.9' fill='white'/%3E%3Cpath d='M24 6.8c3.2-1.5 6.9-1.4 10 .4' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <script>
   // Theme is applied before first paint so a refresh never flashes
   // the wrong mode. Choice: light | dark | system (default system),
@@ -60,6 +61,7 @@
           background: var(--accent); color: #fff; display: flex;
           align-items: center; justify-content: center;
           font-size: 19px; font-weight: 800; }
+  .logo svg { width: 76%; height: 76%; display: block; }
   .brand .name { font-size: 17px; font-weight: 700; }
   .brand .sub { font-size: 12px; color: var(--secondary); }
   .newbtn { display: flex; align-items: center; gap: 9px; width: 100%;
@@ -298,6 +300,7 @@
              border-radius: 10px; padding: 9px 12px; font-size: 14px;
              margin-top: 14px; }
   .autherr.show { display: block; }
+  .autherr.info { background: var(--user); color: var(--secondary); }
   .demobox { margin-top: 18px; background: var(--ok-soft);
              border-radius: 12px; padding: 11px 13px; font-size: 13.5px; }
   .demobox code { font-weight: 700; }
@@ -337,10 +340,8 @@
 <body>
 <div class="authgate" id="authGate">
   <div class="authcard">
-    <div class="logo">C</div>
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2.8 4.6h2.1l2.3 11.1a1.6 1.6 0 0 0 1.6 1.3h7.9a1.6 1.6 0 0 0 1.6-1.2L20 9.4H6" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.6" cy="20.4" r="1.45" fill="#fff"/><circle cx="17.4" cy="20.4" r="1.45" fill="#fff"/><path d="M13.2 3.4c2-1 4.3-.9 6.2.3" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/><circle cx="20.3" cy="4.9" r="1.2" fill="#fff"/></svg></div>
     <h2>CartPilot</h2>
-    <div class="tag">Your AI shopping agent — log in to shop.<br>
-      New here? Create a free account in 10 seconds.</div>
     <div class="authtabs">
       <button id="tabLogin" class="active">Log in</button>
       <button id="tabSignup">Sign up</button>
@@ -362,7 +363,7 @@
 </div>
 <div class="authgate" id="onboardGate">
   <div class="authcard">
-    <div class="logo">C</div>
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2.8 4.6h2.1l2.3 11.1a1.6 1.6 0 0 0 1.6 1.3h7.9a1.6 1.6 0 0 0 1.6-1.2L20 9.4H6" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.6" cy="20.4" r="1.45" fill="#fff"/><circle cx="17.4" cy="20.4" r="1.45" fill="#fff"/><path d="M13.2 3.4c2-1 4.3-.9 6.2.3" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/><circle cx="20.3" cy="4.9" r="1.2" fill="#fff"/></svg></div>
     <h2 id="onboardHi">Welcome!</h2>
     <div class="tag">One quick thing before we start:<br>
       <b>What name do you want to see on your agent?</b><br>
@@ -381,7 +382,7 @@
 
   <aside class="sidebar" id="sidebar">
     <div class="brand">
-      <div class="logo">C</div>
+      <div class="logo"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2.8 4.6h2.1l2.3 11.1a1.6 1.6 0 0 0 1.6 1.3h7.9a1.6 1.6 0 0 0 1.6-1.2L20 9.4H6" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.6" cy="20.4" r="1.45" fill="#fff"/><circle cx="17.4" cy="20.4" r="1.45" fill="#fff"/><path d="M13.2 3.4c2-1 4.3-.9 6.2.3" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/><circle cx="20.3" cy="4.9" r="1.2" fill="#fff"/></svg></div>
       <div>
         <div class="name" id="brandName">CartPilot</div>
         <div class="sub" id="brandSub">AI shopping agent</div>
@@ -544,10 +545,127 @@
     </div>
   </main>
 </div>
-<script src="config.js"></script>
 <script>
-const API = window.CARTPILOT_API_BASE || '';
 const $ = id => document.getElementById(id);
+
+/* ---------------- API base discovery ----------------
+   The API lives behind a free tunnel whose URL changes whenever
+   the tunnel restarts. config.js (served by GitHub Pages next to
+   this page) carries the current base list — but Pages answers
+   with Cache-Control: max-age=600, so a config loaded the classic
+   way (<script src="config.js">) can pin this page to a tunnel
+   URL that died minutes ago while the API itself is healthy.
+   That mismatch is exactly what used to strand users on "Can't
+   reach the server". So the config is now FETCHED at runtime
+   with cache:'no-store' and a unique query string — neither the
+   browser cache nor the Pages edge cache can serve a stale copy.
+   Calls then fail over across the listed bases: a base counts as
+   alive only when it returns a real API response (JSON / non-HTML,
+   not a tunnel error or warning page); the working base is
+   remembered for the next calls. When every base fails, api()
+   re-reads the config once mid-retry — the watchdog may have
+   pushed a fresh base in the meantime — and keeps trying for
+   ~40 seconds before giving up. */
+let API_BASES = [];
+let apiBaseIdx = 0;
+function apiBase() { return API_BASES[apiBaseIdx] || ''; }
+function cpSleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function parseBases(text) {
+  const out = [];
+  const block = text.match(/CARTPILOT_API_BASES\s*=\s*\[([\s\S]*?)\]/);
+  if (block) {
+    const re = /"(https:\/\/[^"]+)"/g; let m;
+    while ((m = re.exec(block[1]))) out.push(m[1]);
+  }
+  if (!out.length) {
+    const single = text.match(/CARTPILOT_API_BASE\s*=\s*"(https:\/\/[^"]+)"/);
+    if (single) out.push(single[1]);
+  }
+  return out;
+}
+let cpConfigPromise = null;
+function loadConfig() {
+  if (!cpConfigPromise) {
+    cpConfigPromise = (async () => {
+      for (let i = 0; i < 3; i++) {
+        try {
+          const r = await fetch('config.js?cb=' + Date.now(),
+                                { cache: 'no-store' });
+          if (r.ok) {
+            const bases = parseBases(await r.text());
+            if (bases.length) { API_BASES = bases; return API_BASES; }
+          }
+        } catch (e) { /* fall through to the next attempt */ }
+        if (i < 2) await cpSleep(800 * (i + 1));
+      }
+      /* Last resort: a classic script load, still cache-busted.
+         No bases at all leaves API_BASES empty, which the call
+         layer treats as "same origin" (the built-in dashboard). */
+      try {
+        await new Promise((res, rej) => {
+          const s = document.createElement('script');
+          s.src = 'config.js?cb=' + Date.now();
+          s.onload = res; s.onerror = rej;
+          document.head.appendChild(s);
+        });
+        if (window.CARTPILOT_API_BASES && window.CARTPILOT_API_BASES.length)
+          API_BASES = window.CARTPILOT_API_BASES.slice();
+        else if (window.CARTPILOT_API_BASE)
+          API_BASES = [window.CARTPILOT_API_BASE];
+      } catch (e) { /* same-origin fallback stands */ }
+      return API_BASES;
+    })();
+  }
+  return cpConfigPromise;
+}
+async function refreshConfig() {
+  const keep = apiBase();
+  cpConfigPromise = null;
+  await loadConfig();
+  const idx = API_BASES.indexOf(keep);
+  apiBaseIdx = idx >= 0 ? idx : 0;
+}
+/* A response proves a base is our API only when it is not a
+   tunnel-level failure (502/503/504) and not an HTML page — free
+   tunnels answer dead or browser-flagged requests with warning /
+   debugger HTML pages that must never be mistaken for the API. */
+function looksLikeApiResponse(r) {
+  if (r.status === 502 || r.status === 503 || r.status === 504)
+    return false;
+  const ct = (r.headers.get('content-type') || '').toLowerCase();
+  return !ct.includes('text/html');
+}
+async function fetchViaBases(path, opts, timeoutMs) {
+  await loadConfig();
+  opts = opts || {};
+  if (!API_BASES.length) {
+    /* Same-origin mode (built-in dashboard): one direct attempt. */
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), timeoutMs || 10000);
+    try {
+      return await fetch(path,
+        Object.assign({}, opts, { signal: ctl.signal }));
+    } finally { clearTimeout(to); }
+  }
+  let lastErr = null;
+  const order = API_BASES.map((_, i) => (apiBaseIdx + i) % API_BASES.length);
+  for (const i of order) {
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), timeoutMs || 10000);
+    try {
+      const r = await fetch(API_BASES[i] + path,
+        Object.assign({}, opts, { signal: ctl.signal }));
+      clearTimeout(to);
+      if (!looksLikeApiResponse(r)) {
+        lastErr = new Error('base not answering as API: ' + API_BASES[i]);
+        continue;
+      }
+      apiBaseIdx = i;
+      return r;
+    } catch (e) { clearTimeout(to); lastErr = e; }
+  }
+  throw lastErr || new Error('network');
+}
 
 /* ---------------- Accounts ----------------
    The session token lives in localStorage ('cp-token') and rides
@@ -642,19 +760,50 @@ $('agentNameInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') $('onboardGo').click();
 });
 /* One fetch wrapper for the whole page: attaches the session,
-   retries a few times when the server cannot be reached at all
-   (a sleeping tunnel answers slowly, not never), and sends the
-   user back to the login gate on a 401. */
+   fails over across the configured API bases, and sends the user
+   back to the login gate on a 401. A normal call keeps trying for
+   ~40 seconds — re-reading the config once along the way, in case
+   the watchdog has pushed a fresh tunnel base — because a tunnel
+   being revived answers slowly, not never. Callers that must not
+   wait (polls, the kill switch) pass tries = 1 for a single quick
+   pass over the bases. While a long call is retrying, the banner
+   shows how long it has been trying. */
 let serverDownShown = false;
+let connProgressTimer = null;
+function showConnProgress(since) {
+  const span = $('connBanner').querySelector('span');
+  if (!span) return;
+  const tick = () => {
+    const s = Math.round((Date.now() - since) / 1000);
+    span.textContent = '⚠ Can’t reach the server right now — ' +
+      'retrying on its own… (' + s + 's)';
+  };
+  tick();
+  if (connProgressTimer) clearInterval(connProgressTimer);
+  connProgressTimer = setInterval(tick, 1000);
+}
+function hideConnProgress() {
+  if (connProgressTimer) {
+    clearInterval(connProgressTimer); connProgressTimer = null;
+  }
+  const span = $('connBanner').querySelector('span');
+  if (span)
+    span.textContent = '⚠ Can’t reach the server right now — it may ' +
+      'be off or the network is slow. Retrying on its own…';
+}
 async function api(path, opts, tries) {
-  opts = opts || {}; tries = tries == null ? 3 : tries;
+  opts = opts || {};
+  const quick = tries === 1;
+  const deadline = Date.now() + (quick ? 0 : 40000);
+  const started = Date.now();
   let lastErr = null;
-  for (let i = 0; i < tries; i++) {
+  let refreshed = false;
+  for (;;) {
     try {
       const headers = Object.assign({}, opts.headers || {});
       if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
-      const r = await fetch(API + path,
-                            Object.assign({}, opts, { headers }));
+      const r = await fetchViaBases(path,
+        Object.assign({}, opts, { headers }), quick ? 6000 : 10000);
       if (r.status === 401 && !path.startsWith('/api/auth/')) {
         setSession(null, null);
         showAuth('Your session has ended — please log in again.');
@@ -663,19 +812,30 @@ async function api(path, opts, tries) {
       if (serverDownShown) {
         serverDownShown = false;
         $('connBanner').classList.remove('show');
+        hideConnProgress();
       }
       return r;
     } catch (e) {
       if (e.message === 'unauthorized') throw e;
       lastErr = e;
-      if (i < tries - 1)
-        await new Promise(res => setTimeout(res, 900 * (i + 1)));
+      if (quick || Date.now() >= deadline) break;
+      if (!serverDownShown) {
+        serverDownShown = true;
+        $('connBanner').classList.add('show');
+        showConnProgress(started);
+      }
+      if (!refreshed && Date.now() - started > 12000) {
+        refreshed = true;
+        try { await refreshConfig(); } catch (err) { /* keep trying */ }
+      }
+      await cpSleep(2000);
     }
   }
   if (!serverDownShown) {
     serverDownShown = true;
     $('connBanner').classList.add('show');
   }
+  hideConnProgress();
   throw lastErr || new Error('network');
 }
 let authMode = 'login';
@@ -702,11 +862,38 @@ $('authGo').onclick = async () => {
     return;
   }
   $('authGo').disabled = true;
+  /* Login/signup goes through the same base failover as every
+     other call and keeps trying for ~40 seconds with a visible
+     progress note. This used to be a single raw fetch: one dead
+     or slow tunnel answer ended the attempt instantly with
+     "Can't reach the server", even when the API was healthy. */
+  const authPayload = authMode === 'signup'
+    ? { name, email, password } : { email, password };
+  const authStarted = Date.now();
+  const authProgress = setInterval(() => {
+    const s = Math.round((Date.now() - authStarted) / 1000);
+    if (s >= 2) {
+      $('authErr').textContent = 'Connecting to the server… ' +
+        'still trying (' + s + 's)';
+      $('authErr').classList.add('show', 'info');
+    }
+  }, 1000);
   try {
-    const r = await fetch(API + '/api/auth/' + authMode, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(authMode === 'signup'
-        ? { name, email, password } : { email, password }) });
+    let r = null;
+    const authDeadline = Date.now() + 40000;
+    for (;;) {
+      try {
+        r = await fetchViaBases('/api/auth/' + authMode, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(authPayload) }, 10000);
+        break;
+      } catch (e) {
+        if (Date.now() >= authDeadline) throw e;
+        await cpSleep(2000);
+      }
+    }
+    clearInterval(authProgress);
+    $('authErr').classList.remove('info');
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       $('authErr').textContent = j.error ||
@@ -723,6 +910,8 @@ $('authGo').onclick = async () => {
            'and press Run Shopping.');
     startApp();
   } catch (e) {
+    clearInterval(authProgress);
+    $('authErr').classList.remove('info');
     $('authErr').textContent = 'Can\u2019t reach the server right now — ' +
       'it may be switched off or the network is slow. ' +
       'Wait a moment and try again.';
@@ -742,7 +931,7 @@ $('logoutBtn').onclick = () => {
   setSession(null, null);
   if (t) {
     try {
-      fetch(API + '/api/auth/logout', { method: 'POST',
+      fetch(apiBase() + '/api/auth/logout', { method: 'POST',
         headers: { 'Authorization': 'Bearer ' + t } }).catch(() => {});
     } catch (e) {}
   }
@@ -1131,7 +1320,7 @@ function renderBrowserPanel(s) {
       '<p class="sub">' + esc(stepText) +
       (live.url ? ' · ' + esc(live.url) : '') + '</p>';
     html += shot
-      ? '<img class="shot" src="' + API + '/' + esc(shot) + '?t=' +
+      ? '<img class="shot" src="' + apiBase() + '/' + esc(shot) + '?t=' +
         encodeURIComponent(live.updated || shot) +
         '&token=' + encodeURIComponent(authToken || '') +
         '" alt="The agent\u2019s browser, live">'
@@ -1147,7 +1336,7 @@ function renderBrowserPanel(s) {
       html += '<p class="sub">Loading this run\u2019s step screenshots…</p>';
     } else if (shots.length) {
       html += '<div class="filmstrip">' + shots.map(p =>
-        '<img src="' + API + '/' + esc(p) + '?token=' +
+        '<img src="' + apiBase() + '/' + esc(p) + '?token=' +
         encodeURIComponent(authToken || '') +
         '" alt="step screenshot">').join('') +
         '</div><p class="sub">Every frame is a screenshot the agent\u2019s ' +
@@ -1481,7 +1670,7 @@ function startLive() {
   if (liveStarted) return;
   liveStarted = true;
   try {
-    const es = new EventSource(API + '/api/stream?token=' +
+    const es = new EventSource(apiBase() + '/api/stream?token=' +
                                encodeURIComponent(authToken || ''));
     es.onmessage = e => {
       try { noteData(JSON.parse(e.data)); } catch (err) {}
@@ -1500,22 +1689,31 @@ function startApp() {
   refresh();
   startLive();
 }
-/* Boot: a saved session is checked with the server. Valid → into
-   the app. Missing/expired → the login gate, nothing behind it. */
+/* Boot: a saved session is checked with the server (through the
+   same failover + retry layer as everything else). Valid → into
+   the app. A 401 → the session really is over: back to the login
+   gate. A NETWORK failure is different — the session may still be
+   perfectly good, so it is kept and the user is told to reload,
+   instead of being silently logged out the way this used to do. */
 (async function boot() {
   if (!authToken) { showAuth(); return; }
+  showAuth();
   try {
-    const r = await fetch(API + '/api/auth/me', {
-      headers: { 'Authorization': 'Bearer ' + authToken } });
-    if (!r.ok) throw new Error('expired');
+    const r = await api('/api/auth/me', {});
+    if (r.status === 401) {
+      setSession(null, null);
+      showAuth('Please log in to continue.');
+      return;
+    }
+    if (!r.ok) throw new Error('http ' + r.status);
     const j = await r.json();
     setSession(authToken, j.user);
     hideAuth();
     if (needsOnboarding(j.user)) { showOnboard(); return; }
     startApp();
   } catch (e) {
-    setSession(null, null);
-    showAuth('Please log in to continue.');
+    showAuth('Can’t reach the server right now — your saved session ' +
+             'was kept. Check the connection and reload the page.');
   }
 })();
 </script>

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>CartPilot - Live Monitor</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='11' fill='%2310A37F'/%3E%3Cpath d='M9 12.5h4.2l3.1 17.8a2 2 0 0 0 2 1.7h14.9a2 2 0 0 0 2-1.5l2.8-11.7H16.5' stroke='white' stroke-width='3.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='20.5' cy='38.5' r='2.9' fill='white'/%3E%3Ccircle cx='32.5' cy='38.5' r='2.9' fill='white'/%3E%3Cpath d='M24 6.8c3.2-1.5 6.9-1.4 10 .4' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
   :root {
     --bg: #0B1220; --panel: #111C30; --panel2: #0E1626; --line: #1E2C47;
@@ -77,9 +78,47 @@
     <div class="log" id="log"></div>
   </section>
 </main>
-<script src="config.js"></script>
 <script>
-const API = window.CARTPILOT_API_BASE || '';
+/* API base discovery — same scheme as the main page: config.js is
+   fetched at runtime (no-store + unique query) so a cached copy
+   can never pin this page to a dead tunnel URL, and the first
+   base that answers like the API (not a tunnel warning page)
+   becomes the active one. No bases → same-origin (local use). */
+let API = '';
+function cpParseBases(text) {
+  const out = [];
+  const block = text.match(/CARTPILOT_API_BASES\s*=\s*\[([\s\S]*?)\]/);
+  if (block) { const re = /"(https:\/\/[^"]+)"/g; let m;
+    while ((m = re.exec(block[1]))) out.push(m[1]); }
+  if (!out.length) {
+    const s = text.match(/CARTPILOT_API_BASE\s*=\s*"(https:\/\/[^"]+)"/);
+    if (s) out.push(s[1]);
+  }
+  return out;
+}
+async function cpLoadBases() {
+  try {
+    const r = await fetch('config.js?cb=' + Date.now(),
+                          { cache: 'no-store' });
+    if (r.ok) return cpParseBases(await r.text());
+  } catch (e) { /* no config reachable */ }
+  return [];
+}
+async function pickBase() {
+  const bases = await cpLoadBases();
+  for (const b of bases) {
+    try {
+      const ctl = new AbortController();
+      const to = setTimeout(() => ctl.abort(), 8000);
+      const r = await fetch(b + '/api/state', { signal: ctl.signal });
+      clearTimeout(to);
+      const ct = (r.headers.get('content-type') || '').toLowerCase();
+      if (r.status !== 502 && r.status !== 503 && r.status !== 504 &&
+          !ct.includes('text/html')) { API = b; return; }
+    } catch (e) { /* try the next base */ }
+  }
+  if (!bases.length) API = '';
+}
 /* Account session: the token saved by the main page rides along. */
 const CP_TOKEN = (() => { try { return localStorage.getItem('cp-token'); } catch (e) { return null; } })();
 const _cpFetch = window.fetch.bind(window);
@@ -130,7 +169,14 @@ function render(s) {
 async function refresh() {
   try {
     const r = await fetch(API + '/api/state'); render(await r.json());
-  } catch (e) { /* dashboard stays up between runs */ }
+  } catch (e) {
+    /* The active base may have died — re-read the config, pick
+       the answering base, and try once more. */
+    await pickBase();
+    try {
+      const r = await fetch(API + '/api/state'); render(await r.json());
+    } catch (e2) { /* dashboard stays up between runs */ }
+  }
 }
 async function decide(run, decision) {
   await fetch(API + `/approvals/${run}/${decision}`, { method: 'POST' }); refresh();
@@ -154,12 +200,15 @@ document.getElementById('resetBtn').onclick = async () => {
 // Live updates via Server-Sent Events (B27); polling is only a fallback
 // for browsers/proxies where the stream cannot stay open.
 let streaming = false;
-try {
-  const es = new EventSource(API + '/api/stream?token=' + encodeURIComponent(CP_TOKEN || ''));
-  es.onmessage = e => { streaming = true; render(JSON.parse(e.data)); };
-  es.onerror = () => { if (!streaming) setInterval(refresh, 1500); };
-} catch (e) { setInterval(refresh, 1500); }
-refresh();
+(async function init() {
+  await pickBase();
+  try {
+    const es = new EventSource(API + '/api/stream?token=' + encodeURIComponent(CP_TOKEN || ''));
+    es.onmessage = e => { streaming = true; render(JSON.parse(e.data)); };
+    es.onerror = () => { if (!streaming) setInterval(refresh, 1500); };
+  } catch (e) { setInterval(refresh, 1500); }
+  refresh();
+})();
 </script>
 </body>
 </html>

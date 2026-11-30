@@ -104,6 +104,20 @@ def create_app(root: Path, web_run: bool | None = None,
     app.config["WEB_RUN"] = web_run
     app.config["API_ONLY"] = api_only
     app.config["CORS_ORIGINS"] = cors_origins
+    if api_only and not cors_origins:
+        # Split deployment without a CORS allowlist is broken in a
+        # way scripts cannot see: the API answers curl perfectly,
+        # but no browser on the frontend's origin may read a single
+        # response, so every page call fails as "can't reach the
+        # server". This exact misconfiguration (a restart that lost
+        # CARTPILOT_CORS_ORIGINS) stranded the live site on
+        # 2026-11-30 — say so loudly instead of serving silently.
+        msg = ("CARTPILOT_API_ONLY is on but CARTPILOT_CORS_ORIGINS "
+               "is empty: browsers on the frontend origin will be "
+               "unable to read ANY API response (CORS). Set "
+               "CARTPILOT_CORS_ORIGINS to the frontend origin.")
+        app.logger.warning(msg)
+        print("WARNING: " + msg, flush=True)
     app.config["RUNNER"] = runner
 
     if cors_origins:
