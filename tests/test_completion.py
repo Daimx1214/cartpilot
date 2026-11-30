@@ -126,9 +126,22 @@ def test_accepts_approved_localhost_basket():
 # -- end to end against the sandbox shops ---------------------------------
 
 def test_run_alone_never_places_an_order(tmp_path):
-    before = {p: len(_orders(p)) for p in (8101, 8102, 8103)}
+    # The shops are shared state: another actor's APPROVED run may
+    # legitimately complete an order while this test runs, so comparing
+    # raw order counts false-fails under any concurrent activity. What
+    # must never appear is a NEW order carrying THIS run's exact basket
+    # (same number of items, same quantities) - that would prove this
+    # unapproved run leaked past checkout.
+    quantities = sorted(i.quantity for i in ITEMS)
+
+    def _basket_orders(port):
+        return [o for o in _orders(port)
+                if len(o["cart"]) == len(quantities)
+                and sorted(o["cart"].values()) == quantities]
+
+    before = {p: len(_basket_orders(p)) for p in (8101, 8102, 8103)}
     _run_basket(tmp_path)
-    after = {p: len(_orders(p)) for p in (8101, 8102, 8103)}
+    after = {p: len(_basket_orders(p)) for p in (8101, 8102, 8103)}
     assert before == after  # stopped at checkout; NOT PAID
 
 

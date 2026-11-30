@@ -28,6 +28,8 @@ evidence in the report — and never obeyed.
 
 **Live site: https://daimx1214.github.io/cartpilot/**
 
+**Demo video (1:37, one full unattended run): https://drive.google.com/file/d/175GtJ5T1SASpImWNPp5kU129C6qohgni/view?usp=sharing**
+
 The home page is a chat-style shopping UI (light / dark / system
 themes, fully responsive): type a shopping list — e.g.
 `20 USB-C cable 2m, 10 HDMI cable 2m` — press **Run Shopping**, and
@@ -336,7 +338,7 @@ test accounts, labelled as such, and work nowhere else.
   cart verified at 20 units by re-reading the cart page, approval item
   written, **not paid**. Shop B's session expiry was recovered with
   exactly one re-login; Shop C's footer injection was flagged.
-- Tests: **208/208 pytest passing** (gate, audit chain incl. corrupt-tail
+- Tests: **211/211 pytest passing** (gate, audit chain incl. corrupt-tail
   quarantine, run summaries detecting truncation/forged appends/
   history edits, hash-chained run anchors catching a consistent
   audit+summary rewrite, HMAC keying (setup-generated key),
