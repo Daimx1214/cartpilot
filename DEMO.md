@@ -5,6 +5,20 @@ and the exact commands so a judge (or a future recording session)
 can reproduce every claim live in a few minutes. Every flow below is
 one command, unattended, and ends in a written evidence pack.
 
+**Setup once, before any flow:** the raw `python -m cartpilot.cli
+...` commands below need the package installed — `pip install -e .`
+from the repo root (the Makefile instead puts `src` on PYTHONPATH
+for its own targets, which is why `make ...` works without it).
+On Windows (PowerShell), the whole setup is:
+
+```powershell
+pip install playwright flask pyyaml pydantic httpx pytest
+pip install -e .
+Copy-Item .env.example .env
+```
+
+and `make demo` below is `python -m cartpilot.cli demo job.yml`.
+
 ## Flow 1 — the sandbox procurement run (the headline demo)
 
 ```bash

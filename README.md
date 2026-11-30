@@ -22,11 +22,33 @@ evidence in the report — and never obeyed.
 
 ## Quickstart (judges: under 15 minutes, zero accounts)
 
+Linux / macOS (with `make`):
+
 ```bash
 make setup     # installs Python deps, creates .env from the example,
                # and makes sure a usable Chromium exists (see tiers)
 make demo      # starts the 3 sandbox shops and runs job.yml end-to-end
 ```
+
+Windows (PowerShell — no `make` needed):
+
+```powershell
+pip install playwright flask pyyaml pydantic httpx pytest
+pip install -e .            # installs the cartpilot package itself;
+                            # without this step every
+                            # `python -m cartpilot.cli ...` command
+                            # fails with "No module named 'cartpilot'"
+Copy-Item .env.example .env
+python -m cartpilot.cli demo job.yml
+```
+
+The `pip install -e .` step matters on every platform: the package
+lives under `src/`, and the Makefile hides that by putting `src` on
+`PYTHONPATH` for its own targets only. Every raw
+`python -m cartpilot.cli ...` command in this README and in
+DEMO.md assumes the package is installed (that one step, or the
+make targets). If the demo stops with a browser error, run
+`python -m playwright install chromium` once and retry.
 
 `make setup` finds a browser in tiers, so it only downloads when it
 truly has to: (1) the exact Chromium build Playwright expects,
@@ -48,7 +70,7 @@ Then look at what it did:
 make audit                       # verify the hash-chained audit log
 python3 -m cartpilot.cli serve   # dashboard (live state over SSE) + replay on :8200
 python3 -m cartpilot.cli approve # list / decide the pending approval
-make test                        # 102 pytest tests (unit + browser)
+make test                        # 124 pytest tests (unit + browser)
 make trappack                    # official web traps + own W1-W11 traps
 ```
 
