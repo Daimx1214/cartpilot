@@ -24,6 +24,9 @@ BUTTON_SYNONYMS = {
     "search": ["search", "go", "find"],
     "sign in": ["sign in", "log in", "login"],
     "view cart": ["view cart", "cart", "basket"],
+    "save for later": ["save for later", "wishlist", "watchlist",
+                       "save item"],
+    "gift options": ["gift options", "gift wrap"],
 }
 ROLE_FOR_KIND = {"button": "button", "link": "link", "input": "textbox",
                  "searchbox": "searchbox", "select": "combobox"}

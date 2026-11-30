@@ -612,3 +612,81 @@ def test_daemon_log_rotates_at_cap(tmp_path, monkeypatch):
     assert (state / "scheduler.log.1").exists()
     fresh = (state / "scheduler.log").read_text()
     assert "fresh" in fresh and len(fresh) < 200
+
+
+# ------------------------------------- rung 5 deterministic help
+
+def test_rung5_plausibility_rejects_defer_and_gift_labels():
+    """A defer/configure control is a different action from adding
+    the shown product to the cart - including 'Add to wishlist',
+    whose 'add' must not rescue it through the fast path."""
+    from cartpilot.extract.llm_fallback import _pick_is_plausible
+    for label in ("Save for later", "Add to wishlist", "Wishlist",
+                  "Gift options", "Gift wrap"):
+        assert not _pick_is_plausible(_item(label), "button",
+                                      "Add to cart"), label
+
+
+def test_rung5_prompt_lists_only_plausible_candidates():
+    """The model is shown only candidates that pass plausibility:
+    controls already known to be something else (Checkout, the '+'
+    stepper) are not listed, the renamed buy button is, and each
+    listed candidate keeps its inventory index."""
+    from cartpilot.extract.llm_fallback import OllamaProvider
+    inventory = [
+        {"i": 0, "tag": "button", "text": "+", "id": "", "testid": "",
+         "type": "button", "region": "content"},
+        {"i": 1, "tag": "button", "text": "Claim yours", "id": "",
+         "testid": "", "type": "button", "region": "content"},
+        {"i": 2, "tag": "button", "text": "Checkout", "id": "",
+         "testid": "", "type": "submit", "region": "content"},
+    ]
+    seen = {}
+
+    def ask(prompt):
+        seen["prompt"] = prompt
+        return '{"index": 1}'
+
+    provider = OllamaProvider()
+    provider._ask = ask
+    assert provider.find_selector(_FakePage(inventory), "button",
+                                  "Add to cart") == \
+        'button:has-text("Claim yours")'
+    assert "Claim yours" in seen["prompt"]
+    assert "Checkout" not in seen["prompt"]
+    assert "'+'" not in seen["prompt"]
+
+
+def test_rung5_purchase_pick_in_chrome_is_refused():
+    """Verification step: for a purchase intent, a pick that lands
+    on a site-chrome control (footer) is refused while a plausible
+    candidate exists in the page content - even when the model
+    names the chrome element's (unlisted) index unanimously."""
+    from cartpilot.extract.llm_fallback import OllamaProvider
+    inventory = [
+        {"i": 0, "tag": "button", "text": "Make it mine", "id": "",
+         "testid": "", "type": "button", "region": "content"},
+        {"i": 1, "tag": "button", "text": "Track order", "id": "",
+         "testid": "", "type": "button", "region": "footer"},
+    ]
+    provider = OllamaProvider()
+    provider._ask = lambda prompt: '{"index": 1}'  # the footer control
+    assert provider.find_selector(_FakePage(inventory), "button",
+                                  "Add to cart") is None
+    provider._ask = lambda prompt: '{"index": 0}'  # the buy button
+    assert provider.find_selector(_FakePage(inventory), "button",
+                                  "Add to cart") == \
+        'button:has-text("Make it mine")'
+
+
+def test_rung5_candidate_line_uses_aria_and_context():
+    """A control with no visible text is presented by its aria-label,
+    and its area/heading context rides along on the prompt line."""
+    from cartpilot.extract.llm_fallback import _candidate_line
+    line = _candidate_line(
+        {"i": 3, "tag": "button", "text": "", "aria": "Add item",
+         "title": "", "region": "content", "near": "USB-C Cable 2m",
+         "ctx": "USB-C Cable 2m Braided $3.40 Add item"})
+    assert line.startswith("3: <button> 'Add item'")
+    assert "area: content" in line
+    assert "near: 'USB-C Cable 2m'" in line
