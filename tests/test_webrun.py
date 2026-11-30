@@ -7,6 +7,7 @@ end-to-end path is the CLI demo / live instance.
 import json
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import yaml
@@ -144,3 +145,84 @@ def test_index_has_run_controls(web_root):
     assert b'id="runBtn"' in body
     assert b"/api/run" in body
     assert b'href="/replay"' in body
+
+
+# -- typed shopping lists (master prompt chat workflow) --------------------
+
+def test_api_run_rejects_unreadable_list_before_starting(web_root):
+    runner = DemoRunner(web_root, run_fn=lambda root: {})
+    client = create_app(web_root, web_run=True,
+                        runner=runner).test_client()
+    resp = client.post("/api/run", json={"list_text": "HDMI cable"})
+    assert resp.status_code == 400
+    body = resp.get_json()
+    assert body["errors"] and "HDMI cable" in body["errors"][0]
+    # Nothing started: the runner is still idle.
+    assert runner.status()["running"] is False
+    assert runner.status()["started_at"] is None
+
+
+def test_api_run_passes_list_text_to_the_runner(web_root):
+    seen = {}
+
+    def fake_run(root, list_text=None):
+        seen["list_text"] = list_text
+        return {"run": "r_9998", "outcome": "AWAIT_APPROVAL",
+                "detail": "stopped"}
+
+    runner = DemoRunner(web_root, run_fn=fake_run)
+    client = create_app(web_root, web_run=True,
+                        runner=runner).test_client()
+    resp = client.post(
+        "/api/run",
+        json={"list_text": "20 USB-C cable 2m, 10 HDMI cable 2m"})
+    assert resp.status_code == 202
+    _wait_done(runner)
+    assert seen["list_text"] == "20 USB-C cable 2m, 10 HDMI cable 2m"
+
+
+def test_history_endpoint_merges_traces_and_approvals(web_root):
+    (web_root / "traces").mkdir(exist_ok=True)
+    (web_root / "traces" / "r_0007.json").write_text(json.dumps({
+        "run": "r_0007", "job": "web-shopping",
+        "outcome": "AWAIT_APPROVAL",
+        "events": [{"state": "INIT", "text": "x"}], "findings": []}))
+    (web_root / "approvals").mkdir(exist_ok=True)
+    (web_root / "approvals" / "r_0007.json").write_text(json.dumps({
+        "run": "r_0007", "job": "web-shopping", "status": "approved",
+        "winner": "shop-a", "total": 146.0, "product": "Basket (2 items)",
+        "quantity": 30,
+        "items": [{"product": "USB-C cable 2m", "quantity": 20,
+                   "unit_price": 3.4, "subtotal": 68.0}],
+        "subtotal": 117.0, "shipping": 29.0,
+        "completion": {"status": "completed",
+                       "order_id": "shop-a-ord-0001"}}))
+    client = create_app(web_root, web_run=True).test_client()
+    history = client.get("/api/history").get_json()["history"]
+    assert len(history) == 1
+    entry = history[0]
+    assert entry["outcome"] == "AWAIT_APPROVAL"
+    assert entry["approval"]["status"] == "approved"
+    assert entry["approval"]["items"][0]["quantity"] == 20
+    assert entry["completion"]["order_id"] == "shop-a-ord-0001"
+
+
+def test_complete_endpoint_guards(web_root):
+    (web_root / "approvals").mkdir(exist_ok=True)
+    (web_root / "approvals" / "r_0003.json").write_text(json.dumps({
+        "run": "r_0003", "job": "j", "status": "pending",
+        "winner": "shop-a", "total": 82.5}))
+    # The endpoint loads the sandbox job template from the root,
+    # like the deployed instance has on disk.
+    import shutil
+    shutil.copy(Path(__file__).resolve().parent.parent / "job.yml",
+                web_root / "job.yml")
+    # Web completion off -> 403, like every other web action.
+    off = create_app(web_root, web_run=False).test_client()
+    assert off.post("/api/complete/r_0003").status_code == 403
+    # On, but the run is only pending -> the fence refuses with 400.
+    on = create_app(web_root, web_run=True).test_client()
+    resp = on.post("/api/complete/r_0003")
+    assert resp.status_code == 400
+    assert "not approved" in resp.get_json()["error"]
+    assert on.get("/api/complete/status").status_code == 200

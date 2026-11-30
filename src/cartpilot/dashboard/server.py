@@ -241,7 +241,8 @@ def create_app(root: Path, web_run: bool | None = None,
                 return jsonify({"error": f"no approval item for "
                                          f"{run}"}), 404
             assert_completable(record, job)
-        except (ValueError, CompletionRefused) as exc:
+        except (ValueError, CompletionRefused,
+                FileNotFoundError) as exc:
             return jsonify({"error": str(exc)}), 400
         started, msg = completion_runner.start(run, job)
         if not started:
