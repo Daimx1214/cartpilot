@@ -630,9 +630,18 @@ $('authGo').onclick = async () => {
 $('authPass').addEventListener('keydown', e => {
   if (e.key === 'Enter') $('authGo').click();
 });
-$('logoutBtn').onclick = async () => {
-  try { await api('/api/auth/logout', { method: 'POST' }, 1); } catch (e) {}
+$('logoutBtn').onclick = () => {
+  // Logging out must work even if the server is unreachable:
+  // clear the local session first, tell the server in the
+  // background, and reload into the login gate.
+  const t = authToken;
   setSession(null, null);
+  if (t) {
+    try {
+      fetch(API + '/api/auth/logout', { method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + t } }).catch(() => {});
+    } catch (e) {}
+  }
   location.reload();
 };
 const seen = new Set();
