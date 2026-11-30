@@ -454,8 +454,12 @@ function switchView(v) {
   document.querySelectorAll('#nav button').forEach(b =>
     b.classList.toggle('active', b.dataset.view === v));
   $('sidebar').classList.remove('open'); $('scrim').classList.remove('show');
-  if (['history', 'completed', 'pending', 'cancelled'].includes(v))
+  if (['history', 'completed', 'pending', 'cancelled'].includes(v)) {
+    // Always show the section's real, current data — never whatever
+    // (possibly empty) cache the page happened to start with.
     renderList(v);
+    loadHistory().then(() => { if (view === v) renderList(v); });
+  }
 }
 document.querySelectorAll('#nav button').forEach(b =>
   b.onclick = () => switchView(b.dataset.view));
@@ -848,7 +852,7 @@ let lastHistoryLoad = 0;
 async function refresh() {
   try {
     const r = await fetch('/api/state');
-    render(await r.json());
+    noteData(await r.json());
   } catch (e) { /* page stays up between polls */ }
 }
 async function decide(run, decision) {
@@ -864,6 +868,7 @@ async function decide(run, decision) {
       bubble('Approval recorded, but completion did not start: ' +
              j.completion_note, 'warn');
   } catch (e) { /* refresh shows the recorded state */ }
+  lastHistoryLoad = 0;  // the decision changed the counts — reload now
   refresh();
 }
 $('kill').onclick = async () => {
@@ -935,13 +940,38 @@ chips.className = 'chips';
 });
 $('chat').appendChild(chips);
 
-// Live updates via Server-Sent Events; polling is only a fallback.
-let streaming = false;
+// Live updates via Server-Sent Events, with a polling fallback that
+// takes over whenever the stream stays silent for 5 seconds. Some
+// proxies and tunnels hold an SSE connection open without ever
+// flushing an event (and SSE keep-alive comments never reach
+// onmessage), which used to leave this page stuck on "connecting…"
+// forever — and because the sidebar history counts are refreshed
+// from the same render loop, they froze at zero too. Polling fetches
+// exactly the payload the stream sends (/api/state embeds run_status,
+// the same data as /api/run/status), so bubbles, cards and counts
+// advance identically on either transport, on any network.
+let lastDataAt = Date.now();
+let pollTimer = null;
+function noteData(s) { lastDataAt = Date.now(); render(s); }
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(refresh, 1500);
+  refresh();
+}
 try {
   const es = new EventSource('/api/stream');
-  es.onmessage = e => { streaming = true; render(JSON.parse(e.data)); };
-  es.onerror = () => { if (!streaming) setInterval(refresh, 1500); };
-} catch (e) { setInterval(refresh, 1500); }
+  es.onmessage = e => {
+    try { noteData(JSON.parse(e.data)); } catch (err) {}
+  };
+  es.onerror = () => startPolling();
+} catch (e) { startPolling(); }
+setInterval(() => {
+  if (Date.now() - lastDataAt > 5000) startPolling();
+}, 1000);
+// Sidebar counts and sessions come from real run data — load them on
+// page load in their own right, not only as a side effect of a
+// stream event that may never arrive.
+loadHistory();
 refresh();
 </script>
 </body>
