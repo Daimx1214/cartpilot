@@ -49,7 +49,7 @@ class Trace:
         if extra_md:
             lines += ["", extra_md]
         md_path = traces_dir / f"{self.run_id}.md"
-        md_path.write_text("\n".join(lines) + "\n")
+        md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return json_path, md_path
 
 

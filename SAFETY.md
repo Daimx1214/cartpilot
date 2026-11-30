@@ -153,19 +153,15 @@ and the known limits.
   is recorded against that supplier (with its drift snapshot where
   relevant) and the run continues with the remaining suppliers. Only
   if *every* supplier fails does the run end FAILED_SAFE.
-- **Run lock:** a lock file prevents two runs from sharing the
-  audit log, STOP file and run-id sequence. The lock is created
-  atomically (O_CREAT|O_EXCL) with the holder's PID; a second run
-  refuses while the holder process is alive — however old the lock
-  is — and the refusal is recorded in both the trace and the audit
-  log as FAILED_SAFE. The holder refreshes the lock at every
-  supplier boundary (heartbeat), so a live long run is never taken
-  over. Takeover happens only when the holder process is dead (or
-  the file is unreadable), so a crashed run cannot brick the
-  schedule. Known blind spot: PID reuse — if a dead holder's PID
-  has been recycled by an unrelated process, a new run refuses
-  until that process exits or an operator deletes
-  `state/run.lock`.
+- **Run lock.** An operating-system lock on `state/run.lock.guard`
+  prevents overlapping runs, including runs started in the same
+  process. The holder records its PID and refreshes its timestamp
+  in `state/run.lock`. A refused run records FAILED_SAFE in its
+  trace and audit log. Process exit releases the operating-system
+  lock automatically, so a later run can recover after a crash.
+  The scheduler and sandbox completion use the same locking
+  mechanism on their own paths. Legacy lock records still use a
+  live PID check.
 - **Overlay dismissal:** cookie banners and modals are dismissed
   through the same gate as every other action (kill-switch check,
   audit line). Only elements matching known dismiss patterns are

@@ -263,7 +263,7 @@ def test_daemon_second_instance_refused(tmp_path):
         "import sys, time; sys.path.insert(0, %r);"
         "from pathlib import Path;"
         "from cartpilot.safety.runlock import RunLock;"
-        "ok, _ = RunLock(Path(%r)).acquire();"
+        "lock = RunLock(Path(%r)); ok, _ = lock.acquire();"
         "print('ACQUIRED' if ok else 'REFUSED', flush=True);"
         "time.sleep(30)"
     ) % (src, str(root / "state" / "scheduler.lock"))
@@ -301,18 +301,18 @@ def test_system_browser_tier_from_path(tmp_path, monkeypatch):
     from cartpilot.browser import session
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    fake = bindir / "google-chrome"
+    fake = bindir / ("google-chrome.exe" if os.name == "nt" else "google-chrome")
     fake.write_text("#!/bin/sh\nexit 0\n")
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(session, "expected_chromium",
                         lambda: "/nonexistent/chromium-9999/chrome")
     monkeypatch.setattr(session, "cached_chromiums", lambda: [])
-    assert session.system_chromiums()[0] == str(fake)
-    assert session.find_chromium() == str(fake)
+    assert Path(session.system_chromiums()[0]) == fake
+    assert Path(session.find_chromium()) == fake
     status = session.chromium_status()
-    assert status["path"] == str(fake) and "system browser" in status["note"]
-    assert session.require_usable_browser() == str(fake)
+    assert Path(status["path"]) == fake and "system browser" in status["note"]
+    assert Path(session.require_usable_browser()) == fake
 
 
 # ------------------------------------------------------- rung 5 (Item 3)

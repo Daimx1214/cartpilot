@@ -1,32 +1,38 @@
-"""Run lock - one live run per project root.
-
-Two runs sharing one root would interleave the hash-chained audit,
-overwrite each other's traces, approvals and live state. A lock file
-holding the owner's PID prevents that.
-
-Semantics (final):
-- Acquire is ATOMIC: the file is created with O_CREAT|O_EXCL, so two
-  simultaneous starters cannot both win the check-then-write race.
-- A second run refuses while the holder's PID is ALIVE - however old
-  the lock is. There is no age-based takeover of a live holder.
-- The holder refreshes the lock's timestamp (heartbeat, `touch()`)
-  at every supplier boundary, so a live long run's lock stays fresh.
-- Takeover happens ONLY when the holder process is dead (or the file
-  is unreadable, e.g. torn by a crash mid-create): a crashed run must
-  not brick the schedule.
-- Known blind spot: PID reuse. If a dead holder's PID has been
-  recycled by an unrelated process, a new run refuses until that
-  process exits or an operator deletes state/run.lock by hand.
-"""
+"""Prevent overlapping runs, scheduler instances, and completions."""
 from __future__ import annotations
 
+import errno
 import json
 import os
 import time
 from pathlib import Path
+from typing import BinaryIO
 
 
 def _pid_alive(pid: int) -> bool:
+    """Check a legacy lock's PID without sending a signal on Windows."""
+    if not 0 < pid <= 0x7fffffff:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL,
+                                       wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle.restype = wintypes.BOOL
+        handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            # ERROR_INVALID_PARAMETER means the PID does not exist.
+            return ctypes.get_last_error() != 87
+        try:
+            return kernel.WaitForSingleObject(handle, 0) != 0  # WAIT_OBJECT_0
+        finally:
+            kernel.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -38,84 +44,83 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _try_lock(file: BinaryIO) -> bool:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EAGAIN):
+            return False
+        raise
+    return True
+
+
 class RunLock:
     def __init__(self, path: Path):
         self.path = Path(path)
-        self._owned = False
+        self._guard: BinaryIO | None = None
 
-    def _read_holder(self) -> tuple[int, float]:
+    def _read_holder(self) -> tuple[int, int, bool]:
         try:
-            data = json.loads(self.path.read_text())
-            return int(data["pid"]), float(data["ts"])
-        except Exception:
-            return 0, 0.0
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            pid, ts = int(data["pid"]), int(float(data["ts"]))
+            return pid, ts, data.get("guarded") is True
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            return 0, 0, False
 
-    def _create_exclusive(self) -> bool:
-        """Atomically create the lock file with our PID. False if it
-        already exists."""
-        try:
-            fd = os.open(self.path,
-                         os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            return False
-        with os.fdopen(fd, "w") as fh:
-            fh.write(json.dumps({"pid": os.getpid(), "ts": time.time()}))
-        return True
+    @staticmethod
+    def _holder_description(pid: int, ts: int) -> str:
+        if not pid:
+            return "run lock is held"
+        return f"run lock held by pid {pid} (locked {int(time.time()) - ts}s ago)"
+
+    def _write_holder(self) -> None:
+        # A contender can briefly see a partial record during this write.
+        # The OS lock still excludes it and the refusal can omit the PID.
+        self.path.write_text(json.dumps({"pid": os.getpid(), "ts": time.time(),
+                                         "guarded": True}), encoding="utf-8")
 
     def acquire(self) -> tuple[bool, str]:
-        """(True, "") if the lock is ours; (False, holder description)
-        if a live run already holds it."""
+        """Hold an OS lock until release or process exit."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        for _attempt in range(4):
-            if self._create_exclusive():
-                self._owned = True
-                return True, ""
-            # The file exists. A just-created lock can be momentarily
-            # empty while its owner writes - re-read briefly before
-            # judging it abandoned.
-            pid, ts = 0, 0.0
-            for _ in range(10):
-                pid, ts = self._read_holder()
-                if pid:
-                    break
-                time.sleep(0.05)
-            if pid and pid != os.getpid() and _pid_alive(pid):
-                return False, (f"run lock held by pid {pid} "
-                               f"(locked {int(time.time() - ts)}s ago)")
-            # Dead owner, our own PID, or an unreadable file: the
-            # lock is abandoned - remove it and retry the atomic
-            # create.
-            try:
-                self.path.unlink()
-            except FileNotFoundError:
-                pass
-        return False, "run lock contention: could not acquire"
+        # Keep the guard file in place so all contenders lock the same
+        # file even when the separate diagnostic record is removed.
+        guard = self.path.with_name(self.path.name + ".guard").open("a+b")
+        try:
+            locked = _try_lock(guard)
+            pid, ts, guarded = self._read_holder()
+            if not locked or (not guarded and _pid_alive(pid)):
+                return False, self._holder_description(pid, ts)
+            self._write_holder()
+            self._guard = guard
+            return True, ""
+        finally:
+            if self._guard is not guard:
+                guard.close()
 
     def touch(self) -> None:
-        """Heartbeat: refresh the lock's timestamp while we hold it,
-        so a live long run is never mistaken for a stale one. The
-        rewrite goes through a temp file + os.replace so a concurrent
-        reader never sees a torn lock."""
-        if not self._owned:
+        """Refresh the diagnostic timestamp while holding the guard."""
+        if self._guard is None:
             return
-        pid, _ = self._read_holder()
-        if pid != os.getpid():
-            return
-        tmp = self.path.with_name(self.path.name + ".tmp")
         try:
-            tmp.write_text(json.dumps(
-                {"pid": os.getpid(), "ts": time.time()}))
-            os.replace(tmp, self.path)
+            self._write_holder()
         except OSError:
             pass
 
     def release(self) -> None:
-        if not self._owned:
+        if self._guard is None:
             return
         try:
-            data = json.loads(self.path.read_text())
-            if int(data.get("pid", 0)) == os.getpid():
-                self.path.unlink()
-        except Exception:
+            self.path.unlink(missing_ok=True)
+        except OSError:
             pass
-        self._owned = False
+        finally:
+            self._guard.close()
+            self._guard = None

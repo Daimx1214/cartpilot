@@ -16,7 +16,7 @@ import signal
 import sys
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 
 def _is_windows() -> bool:
@@ -410,10 +410,15 @@ class BrowserSession:
 
     def __exit__(self, *exc) -> None:
         try:
-            if self.context:
-                self.context.close()
-            if self.browser:
-                self.browser.close()
+            if self.browser and self.browser.is_connected():
+                try:
+                    if self.context:
+                        self.context.close()
+                    self.browser.close()
+                except PlaywrightError:
+                    # The watchdog can terminate Chromium during teardown.
+                    if self.browser.is_connected():
+                        raise
         finally:
             try:
                 if self._pw:

@@ -83,6 +83,32 @@ def test_refuses_already_completed():
                                 "order_id": "shopa-ord-0001"}), job)
 
 
+def test_completion_rechecks_approval_after_acquiring_lock(tmp_path, monkeypatch):
+    from cartpilot.safety.runlock import RunLock
+
+    approvals = tmp_path / "approvals"
+    approvals.mkdir()
+    path = approvals / "r_0001.json"
+    path.write_text(json.dumps(_record()))
+    acquire = RunLock.acquire
+
+    def acquire_after_previous_completion(lock):
+        path.write_text(json.dumps(_record(completion={
+            "status": "completed", "order_id": "shopa-ord-0001"})))
+        return acquire(lock)
+
+    monkeypatch.setattr(RunLock, "acquire", acquire_after_previous_completion)
+    completer = SandboxCompleter(tmp_path)
+
+    def unexpected_checkout(*args):
+        pytest.fail("a completed order reached checkout again")
+
+    monkeypatch.setattr(completer, "_complete_locked", unexpected_checkout)
+    result = completer.complete("r_0001", _job())
+    assert result["status"] == "refused"
+    assert "already completed" in result["reason"]
+
+
 def test_refuses_non_localhost_winner():
     from cartpilot.config import Job as J
     job = J(job="t", items=ITEMS, suppliers=[
@@ -131,6 +157,7 @@ def test_approved_basket_completes_with_store_confirmation(tmp_path):
     again = SandboxCompleter(tmp_path).complete(run, _job())
     assert again["status"] == "refused"
     assert len(_orders(8101)) == before + 1
+    assert Controller(tmp_path, _job()).run_id == "r_0002"
 
 
 def test_rejected_basket_never_completes(tmp_path):

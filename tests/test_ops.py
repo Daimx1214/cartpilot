@@ -249,9 +249,7 @@ def test_runlock_takes_over_dead_holder(tmp_path):
 
 
 def test_runlock_atomic_refusal_across_processes(tmp_path):
-    """Two processes race: the O_EXCL create means exactly one wins;
-    the loser is refused while the winner lives, and takes over once
-    the winner is dead."""
+    """Refuse while another process holds the lock and recover on exit."""
     import subprocess
     import sys
 
@@ -262,7 +260,7 @@ def test_runlock_atomic_refusal_across_processes(tmp_path):
         "import sys, time; sys.path.insert(0, %r);"
         "from pathlib import Path;"
         "from cartpilot.safety.runlock import RunLock;"
-        "ok, _ = RunLock(Path(%r)).acquire();"
+        "lock = RunLock(Path(%r)); ok, _ = lock.acquire();"
         "print('ACQUIRED' if ok else 'REFUSED', flush=True);"
         "time.sleep(60)"
     ) % (src, str(path))
@@ -275,8 +273,25 @@ def test_runlock_atomic_refusal_across_processes(tmp_path):
     finally:
         proc.terminate()
         proc.wait(timeout=10)
-    ok, _ = RunLock(path).acquire()  # winner is dead: takeover
-    assert ok
+    lock = RunLock(path)
+    assert lock.acquire() == (True, "")
+    lock.release()
+
+
+def test_runlock_refuses_same_process_holder(tmp_path):
+    from cartpilot.safety.runlock import RunLock
+
+    path = tmp_path / "run.lock"
+    owner, contender = RunLock(path), RunLock(path)
+    assert owner.acquire() == (True, "")
+    try:
+        assert contender.acquire()[0] is False
+        contender.release()
+        assert contender.acquire()[0] is False
+    finally:
+        owner.release()
+    assert contender.acquire() == (True, "")
+    contender.release()
 
 
 def test_runlock_heartbeat_refreshes_timestamp(tmp_path):

@@ -112,6 +112,25 @@ def test_stale_lock_is_taken_over(tmp_path):
     assert res["outcome"] == "HALTED"
 
 
+def test_refused_run_preserves_other_runs_trace(tmp_path):
+    from cartpilot.safety.runlock import RunLock
+
+    first = Controller(tmp_path, _job(SHOP_A), force=True)
+    second = Controller(tmp_path, _job(SHOP_A), force=True)
+    lock = RunLock(tmp_path / "state" / "run.lock")
+    assert lock.acquire() == (True, "")
+    try:
+        assert second.run()["outcome"] == "FAILED_SAFE"
+    finally:
+        lock.release()
+
+    (tmp_path / ".cartpilot-stop").write_text("STOP\n")
+    assert first.run()["outcome"] == "HALTED"
+    for controller, outcome in ((first, "HALTED"), (second, "FAILED_SAFE")):
+        trace = tmp_path / "traces" / f"{controller.run_id}.json"
+        assert json.loads(trace.read_text())["outcome"] == outcome
+
+
 # -- cart phase, driven with stub tools --------------------------------
 
 class _FakeLocator:

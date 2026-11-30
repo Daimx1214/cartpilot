@@ -40,7 +40,6 @@ from .controller import CheckoutReached, Controller
 from .decide.compare import BasketLine, BasketRow
 from .extract.normalise import Money
 from .extract.parse import Offer
-from .report.trace import Trace
 from .safety.audit import AuditLog, write_run_summary
 from .safety.budget import Budget
 from .safety.gate import Gate
@@ -142,7 +141,7 @@ def _now() -> str:
 
 def _append_md(path: Path, lines: list[str]) -> None:
     if path.exists():
-        with path.open("a") as fh:
+        with path.open("a", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
 
 
@@ -185,20 +184,8 @@ class SandboxCompleter:
     def complete(self, run_id: str, job: Job) -> dict:
         """Complete one approved sandbox order. Never raises for an
         expected failure - the outcome dict says what happened."""
-        approvals = self.root / "approvals" / f"{run_id}.json"
-        if not approvals.exists():
-            return {"run": run_id, "status": "refused",
-                    "reason": f"no approval record for run {run_id}"}
-        record = json.loads(approvals.read_text())
-        try:
-            sup = assert_completable(record, job)
-        except CompletionRefused as exc:
-            return {"run": run_id, "status": "refused",
-                    "reason": str(exc)}
-        kill = KillSwitch(self.root)
-        if kill.engaged():
-            return {"run": run_id, "status": "refused",
-                    "reason": "kill switch is engaged"}
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id):
+            return {"run": run_id, "status": "refused", "reason": "invalid run ID"}
         lock = RunLock(self.root / "state"
                        / f"complete-{run_id}.lock")
         acquired, holder = lock.acquire()
@@ -207,6 +194,19 @@ class SandboxCompleter:
                     "reason": f"a completion for this run is already "
                               f"in progress ({holder})"}
         try:
+            approvals = self.root / "approvals" / f"{run_id}.json"
+            if not approvals.exists():
+                return {"run": run_id, "status": "refused",
+                        "reason": f"no approval record for run {run_id}"}
+            record = json.loads(approvals.read_text())
+            try:
+                sup = assert_completable(record, job)
+            except CompletionRefused as exc:
+                return {"run": run_id, "status": "refused", "reason": str(exc)}
+            kill = KillSwitch(self.root)
+            if kill.engaged():
+                return {"run": run_id, "status": "refused",
+                        "reason": "kill switch is engaged"}
             return self._complete_locked(run_id, record, job, sup, kill)
         finally:
             lock.release()
@@ -274,9 +274,7 @@ class SandboxCompleter:
                     page, gate=gate,
                     screenshots_dir=root / "screenshots",
                     run_id=run_id, vault=vault, llm=None)
-                ctl = Controller(root, job)
-                ctl.run_id = run_id
-                ctl.trace = Trace(run_id, job.job)
+                ctl = Controller(root, job, existing_run_id=run_id)
                 ctl._gate = gate
                 row = _basket_row_from_record(record)
                 try:

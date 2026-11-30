@@ -109,7 +109,7 @@ def write_approval(approvals_dir: Path, *, run_id: str, job_name: str,
         "(`cartpilot serve`) or with `cartpilot approve`.",
     ]
     md_path = approvals_dir / f"{run_id}.md"
-    md_path.write_text("\n".join(lines) + "\n")
+    md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return md_path
 
 

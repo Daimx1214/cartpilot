@@ -82,12 +82,14 @@ def is_checkout_page(page) -> bool:
 
 class Controller:
     def __init__(self, root: Path, job: Job, *, force: bool = False,
-                 headless: bool | None = None):
+                 headless: bool | None = None, existing_run_id: str | None = None):
         self.root = Path(root)
         self.job = job
         self.force = force
         self.headless = job.browser.get("headless", True) if headless is None else headless
-        self.run_id = self._next_run_id()
+        self.run_id = (existing_run_id if existing_run_id is not None
+                       else self._next_run_id())
+        self._completing_existing_run = existing_run_id is not None
         self.trace = Trace(self.run_id, job.job)
         self.live_path = self.root / "state" / "live.json"
         self._sup_flags: list[str] = []
@@ -107,7 +109,18 @@ class Controller:
                     n = max(n, int(f.stem.split("_")[1]))
                 except (IndexError, ValueError):
                     continue
-        return f"r_{n + 1:04d}"
+        reservations = self.root / "state" / "run-ids"
+        reservations.mkdir(parents=True, exist_ok=True)
+        while True:
+            n += 1
+            run_id = f"r_{n:04d}"
+            # Refused runs also write traces, so reserve an ID before
+            # either contender attempts to acquire the execution lock.
+            try:
+                (reservations / run_id).touch(exist_ok=False)
+            except FileExistsError:
+                continue
+            return run_id
 
     def _job_runs_path(self) -> Path:
         return self.root / "state" / "job_runs.json"
@@ -799,6 +812,8 @@ class Controller:
             lock.touch()
 
     def run(self) -> dict:
+        if self._completing_existing_run:
+            raise ValueError("an existing-run controller is for completion only")
         lock = RunLock(self.root / "state" / "run.lock")
         acquired, holder = lock.acquire()
         if not acquired:

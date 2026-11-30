@@ -371,25 +371,25 @@ def create_app(root: Path, web_run: bool | None = None,
         # not exist at all — the static frontend host serves them.
         @app.route("/")
         def index():
-            return (HERE / "index.html").read_text()
+            return (HERE / "index.html").read_text(encoding="utf-8")
 
         @app.route("/monitor")
         def monitor():
             # The original engineer-facing live monitor, unchanged -
             # the friendly chat page at / links here as
             # "Technical monitor".
-            return (HERE / "monitor.html").read_text()
+            return (HERE / "monitor.html").read_text(encoding="utf-8")
 
         @app.route("/replay")
         def replay():
-            return (HERE / "replay.html").read_text()
+            return (HERE / "replay.html").read_text(encoding="utf-8")
 
         @app.route("/config.js")
         def config_js():
             # Frontend configuration: same-origin default (empty API
             # base). The static deployment ships its own config.js
             # pointing at the API backend's public URL.
-            return Response((HERE / "config.js").read_text(),
+            return Response((HERE / "config.js").read_text(encoding="utf-8"),
                             mimetype="text/javascript")
 
     @app.route("/api/state")

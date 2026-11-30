@@ -98,6 +98,8 @@ def test_terminate_pid_windows_dispatch(monkeypatch):
 
 def test_terminate_pid_posix(monkeypatch):
     monkeypatch.setattr(session, "_is_windows", lambda: False)
+    if not hasattr(signal, "SIGKILL"):
+        monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
     calls = []
     monkeypatch.setattr(
         os, "kill", lambda pid, sig: calls.append((pid, sig)))
