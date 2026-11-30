@@ -140,6 +140,10 @@ class Controller:
                 "events": self.trace.events[-10:],
                 "findings": self.trace.findings[-10:],
                 "latest_screenshot": tools.last_shot if tools else "",
+                "winner": (comparison.winner.supplier
+                           if comparison is not None
+                           and getattr(comparison, "winner", None)
+                           else None),
                 "comparison": [
                     {"supplier": r.supplier, "status": r.status,
                      "landed_per_unit": (

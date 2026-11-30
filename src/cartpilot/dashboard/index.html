@@ -1,429 +1,900 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CartPilot - your automatic buying clerk</title>
+<title>CartPilot — AI Shopping Agent</title>
+<script>
+  // Theme is applied before first paint so a refresh never flashes
+  // the wrong mode. Choice: light | dark | system (default system),
+  // persisted in localStorage under 'cp-theme-mode'.
+  (function () {
+    var mode = 'system';
+    try { mode = localStorage.getItem('cp-theme-mode') || 'system'; }
+    catch (e) { /* storage unavailable: system default stands */ }
+    var dark = mode === 'dark' ||
+      (mode === 'system' && window.matchMedia &&
+       window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.setAttribute('data-theme',
+                                          dark ? 'dark' : 'light');
+    document.documentElement.setAttribute('data-theme-mode', mode);
+  })();
+</script>
 <style>
-  :root {
-    --bg: #F7F5F0; --card: #FFFFFF; --line: #E8E2D6; --ink: #23211D;
-    --muted: #73706A; --accent: #0D9488; --accent-dark: #0B7A6E;
-    --accent-soft: #E6F7F3; --warn-bg: #FEF6E0; --warn-line: #F2D98C;
-    --warn-ink: #7A5B00; --bad: #C62828; --bad-soft: #FDECEC;
-    --radius: 18px;
+  :root, html[data-theme="light"] {
+    --bg: #FFFFFF; --sidebar: #F7F7F8; --text: #202123;
+    --secondary: #6E6E80; --border: #E5E5E5; --input: #FFFFFF;
+    --accent: #10A37F; --accent-dark: #0B7A5F;
+    --card: #FFFFFF; --hover: #ECECF1; --user: #F7F7F8;
+    --warn-bg: #FFF8E5; --warn-line: #EBD48A; --warn-ink: #7A5B00;
+    --bad: #C62828; --bad-soft: #FDECEC; --ok-soft: #E7F6F1;
+    --shadow: 0 1px 3px rgba(32,33,35,.08);
+  }
+  html[data-theme="dark"] {
+    --bg: #212121; --sidebar: #171717; --text: #ECECEC;
+    --secondary: #A0A0A0; --border: #3A3A3A; --input: #303030;
+    --accent: #10A37F; --accent-dark: #2BD9A7;
+    --card: #2A2A2A; --hover: #2A2A2A; --user: #303030;
+    --warn-bg: #38300F; --warn-line: #6B5E22; --warn-ink: #EBD48A;
+    --bad: #FF7A72; --bad-soft: #3D2020; --ok-soft: #14352C;
+    --shadow: 0 1px 3px rgba(0,0,0,.4);
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--ink);
-         font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-         font-size: 16.5px; line-height: 1.55; }
-  .wrap { max-width: 720px; margin: 0 auto; padding: 16px 14px 40px; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body { background: var(--bg); color: var(--text);
+         font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+                      Arial, sans-serif; font-size: 15.5px; line-height: 1.55;
+         transition: background-color .25s ease, color .25s ease; }
+  button { font-family: inherit; }
+  .app { display: flex; height: 100dvh; overflow: hidden; }
 
-  /* Header */
-  .topbar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
-  .logo { width: 46px; height: 46px; border-radius: 14px; flex: 0 0 auto;
+  /* ---------- Sidebar ---------- */
+  .sidebar { width: 264px; flex: 0 0 264px; background: var(--sidebar);
+             border-right: 1px solid var(--border); display: flex;
+             flex-direction: column; padding: 14px 10px; gap: 4px;
+             transition: background-color .25s ease, transform .25s ease;
+             z-index: 40; }
+  .brand { display: flex; align-items: center; gap: 10px;
+           padding: 4px 8px 12px; }
+  .logo { width: 34px; height: 34px; border-radius: 10px; flex: 0 0 auto;
           background: var(--accent); color: #fff; display: flex;
           align-items: center; justify-content: center;
-          font-size: 24px; font-weight: 800; }
-  .topbar h1 { font-size: 23px; margin: 0; line-height: 1.15; }
-  .topbar .tag { color: var(--muted); font-size: 13.5px; margin: 0; }
-  .killtop { margin-left: auto; flex: 0 0 auto; background: #fff;
-             color: var(--bad); border: 1.5px solid var(--bad);
-             border-radius: 12px; padding: 10px 13px; font-weight: 700;
-             font-size: 14px; cursor: pointer; min-height: 48px; }
-  .killtop:active { background: var(--bad-soft); }
+          font-size: 19px; font-weight: 800; }
+  .brand .name { font-size: 17px; font-weight: 700; }
+  .brand .sub { font-size: 12px; color: var(--secondary); }
+  .newbtn { display: flex; align-items: center; gap: 9px; width: 100%;
+            background: var(--card); color: var(--text);
+            border: 1px solid var(--border); border-radius: 12px;
+            padding: 10px 12px; font-size: 14.5px; font-weight: 600;
+            cursor: pointer; box-shadow: var(--shadow); }
+  .newbtn:hover { background: var(--hover); }
+  .nav { margin-top: 10px; display: flex; flex-direction: column; gap: 2px; }
+  .nav button { display: flex; align-items: center; gap: 9px; width: 100%;
+                background: transparent; border: 0; color: var(--text);
+                text-align: left; padding: 8px 10px; border-radius: 10px;
+                font-size: 14.5px; cursor: pointer; }
+  .nav button:hover { background: var(--hover); }
+  .nav button.active { background: var(--hover); font-weight: 700; }
+  .nav .count { margin-left: auto; font-size: 12px; color: var(--secondary);
+                background: var(--bg); border: 1px solid var(--border);
+                border-radius: 999px; padding: 0 8px; }
+  .sidehead { font-size: 11.5px; font-weight: 700; letter-spacing: .6px;
+              text-transform: uppercase; color: var(--secondary);
+              padding: 14px 10px 5px; }
+  .sessions { overflow-y: auto; flex: 1; min-height: 60px; }
+  .session { display: block; width: 100%; text-align: left; background: transparent;
+             border: 0; color: var(--text); padding: 8px 10px; border-radius: 10px;
+             cursor: pointer; font-size: 13.5px; }
+  .session:hover { background: var(--hover); }
+  .session .r { font-weight: 700; }
+  .session .o { color: var(--secondary); font-size: 12.5px; display: block;
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sidefoot { border-top: 1px solid var(--border); padding-top: 10px;
+              display: flex; flex-direction: column; gap: 8px; }
+  .themebar { display: flex; background: var(--bg); border: 1px solid var(--border);
+              border-radius: 999px; padding: 3px; gap: 2px; }
+  .themebar button { flex: 1; border: 0; background: transparent; color: var(--secondary);
+                     border-radius: 999px; padding: 5px 0; font-size: 13px;
+                     cursor: pointer; font-weight: 600; }
+  .themebar button.active { background: var(--accent); color: #fff; }
+  .profile { display: flex; align-items: center; gap: 9px; padding: 4px 8px; }
+  .avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--accent);
+            color: #fff; display: flex; align-items: center; justify-content: center;
+            font-weight: 800; font-size: 14px; flex: 0 0 auto; }
+  .profile .who { font-size: 13.5px; font-weight: 600; line-height: 1.25; }
+  .profile .what { font-size: 12px; color: var(--secondary); }
+  .sidelinks { display: flex; gap: 12px; padding: 0 8px; font-size: 13px; }
+  .sidelinks a { color: var(--accent-dark); font-weight: 600; text-decoration: none; }
 
-  .card { background: var(--card); border: 1px solid var(--line);
-          border-radius: var(--radius); padding: 18px; margin-bottom: 14px;
-          box-shadow: 0 1px 3px rgba(35,33,29,.05); }
-  .card h2 { font-size: 17px; margin: 0 0 8px; }
-  .card p { margin: 6px 0; }
-  .muted { color: var(--muted); }
-  .small { font-size: 14px; }
+  /* ---------- Main ---------- */
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0;
+          background: var(--bg); transition: background-color .25s ease; }
+  .topbar { display: flex; align-items: center; gap: 10px;
+            padding: 10px 16px; border-bottom: 1px solid var(--border); }
+  .burger { display: none; background: transparent; border: 1px solid var(--border);
+            border-radius: 10px; color: var(--text); width: 38px; height: 38px;
+            font-size: 17px; cursor: pointer; }
+  .topbar .title { font-size: 16px; font-weight: 700; }
+  .topbar .state { color: var(--secondary); font-size: 13px; }
+  .stopbtn { margin-left: auto; background: var(--card); color: var(--bad);
+             border: 1.5px solid var(--bad); border-radius: 12px;
+             padding: 8px 14px; font-weight: 800; font-size: 14px;
+             cursor: pointer; min-height: 40px; }
+  .stopbtn:active { background: var(--bad-soft); }
+  .killbanner { display: none; background: var(--bad-soft); color: var(--bad);
+                padding: 10px 16px; font-weight: 700; font-size: 14px;
+                align-items: center; gap: 10px; flex-wrap: wrap; }
+  .killbanner.show { display: flex; }
+  .killbanner button { background: var(--card); color: var(--warn-ink);
+                       border: 1.5px solid var(--warn-line); border-radius: 10px;
+                       padding: 7px 12px; font-weight: 700; cursor: pointer; }
+  .scroll { flex: 1; overflow-y: auto; }
+  .col { max-width: 780px; margin: 0 auto; padding: 18px 16px 26px;
+         display: flex; flex-direction: column; gap: 12px; }
 
-  /* Safety strip */
-  .safety { background: var(--accent-soft); border: 1px solid #BFEAE0;
-            border-radius: var(--radius); padding: 14px 18px; margin-bottom: 14px; }
-  .safety b { color: var(--accent-dark); }
-  .safety ul { margin: 8px 0 2px; padding-left: 20px; }
-  .safety li { margin: 3px 0; }
+  /* ---------- Chat ---------- */
+  .msg { display: flex; gap: 10px; max-width: 100%; }
+  .msg .ic { width: 30px; height: 30px; border-radius: 50%; flex: 0 0 auto;
+             display: flex; align-items: center; justify-content: center;
+             font-size: 14px; font-weight: 800; margin-top: 2px; }
+  .msg.agent .ic { background: var(--accent); color: #fff; }
+  .msg.user { flex-direction: row-reverse; }
+  .msg.user .ic { background: var(--secondary); color: #fff; }
+  .msg .body { background: var(--card); border: 1px solid var(--border);
+               border-radius: 16px; padding: 10px 14px; max-width: 88%;
+               box-shadow: var(--shadow); overflow-wrap: break-word;
+               white-space: pre-wrap; }
+  .msg.user .body { background: var(--user); }
+  .msg.warn .body { background: var(--warn-bg); border-color: var(--warn-line); }
+  .msg.err .body { background: var(--bad-soft); border-color: var(--bad); }
+  .msg .who { display: block; font-size: 11.5px; font-weight: 700;
+              color: var(--secondary); margin-bottom: 2px;
+              text-transform: uppercase; letter-spacing: .5px; }
+  .empty { text-align: center; color: var(--secondary); padding: 34px 12px; }
+  .empty .big { font-size: 22px; font-weight: 800; color: var(--text);
+                margin-bottom: 6px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+           margin-top: 14px; }
+  .chip { background: var(--card); border: 1px solid var(--border); color: var(--text);
+          border-radius: 999px; padding: 8px 14px; font-size: 13.5px; cursor: pointer; }
+  .chip:hover { background: var(--hover); }
 
-  /* Run button */
-  .run { display: block; width: 100%; min-height: 58px; border: 0;
-         border-radius: 15px; background: var(--accent); color: #fff;
-         font-size: 19px; font-weight: 800; cursor: pointer; padding: 14px; }
-  .run:active { background: var(--accent-dark); }
-  .run:disabled { opacity: .55; cursor: wait; }
-  .runmsg { text-align: center; margin-top: 9px; min-height: 22px; }
-  .reset { display: block; margin: 8px auto 0; background: #fff;
-           color: var(--warn-ink); border: 1.5px solid var(--warn-line);
-           border-radius: 12px; padding: 10px 16px; font-weight: 700;
-           cursor: pointer; min-height: 48px; }
-
-  .killbanner { display: none; background: var(--bad-soft);
-                border: 1px solid #F3B8B8; color: var(--bad);
-                border-radius: var(--radius); padding: 13px 18px;
-                margin-bottom: 14px; font-weight: 700; text-align: center; }
-
-  /* Steps */
-  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
-           margin-bottom: 14px; }
-  .step { background: var(--card); border: 1.5px solid var(--line);
-          border-radius: 14px; padding: 10px 6px; text-align: center;
-          color: var(--muted); font-size: 13px; font-weight: 600; }
-  .step .n { display: flex; width: 27px; height: 27px; margin: 0 auto 5px;
-             border-radius: 50%; background: #EFECE5; color: var(--muted);
-             align-items: center; justify-content: center; font-size: 14px; }
-  .step.active { border-color: var(--accent); color: var(--accent-dark);
-                 box-shadow: 0 0 0 3px var(--accent-soft); }
-  .step.active .n { background: var(--accent); color: #fff; }
-  .step.done { border-color: #BFEAE0; color: var(--accent-dark); }
-  .step.done .n { background: var(--accent-soft); color: var(--accent-dark); }
-
-  /* Chat */
-  .chatlabel { font-size: 13px; color: var(--muted); font-weight: 700;
-               letter-spacing: .6px; text-transform: uppercase;
-               margin: 4px 2px 10px; }
-  #chat { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
-  .bubble { background: var(--card); border: 1px solid var(--line);
-            border-radius: 18px; border-bottom-left-radius: 6px;
-            padding: 12px 15px; max-width: 94%; align-self: flex-start;
-            box-shadow: 0 1px 2px rgba(35,33,29,.04); overflow-wrap: break-word; }
-  .bubble .who { display: block; font-size: 12px; font-weight: 700;
-                 color: var(--accent-dark); margin-bottom: 3px; }
-  .bubble.warn { background: var(--warn-bg); border-color: var(--warn-line); }
-
-  /* Comparison result */
-  .shop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-          border: 1.5px solid var(--line); border-radius: 14px;
-          padding: 12px 14px; margin: 9px 0; }
-  .shop .name { font-weight: 700; font-size: 16.5px; }
-  .shop .price { margin-left: auto; text-align: right; }
-  .shop .price b { font-size: 19px; }
-  .shop .price span { display: block; color: var(--muted); font-size: 12.5px; }
-  .shop .why { width: 100%; color: var(--muted); font-size: 14px; }
-  .shop.winner { border-color: var(--accent); background: var(--accent-soft); }
-  .badge { background: var(--accent); color: #fff; font-size: 12px;
-           font-weight: 800; border-radius: 999px; padding: 3px 10px; }
-  .total { font-size: 17px; margin-top: 12px; }
-  .total b { font-size: 20px; }
-
-  /* Final status card */
-  .statuscard { display: none; border-radius: var(--radius); padding: 20px 18px;
-                margin-bottom: 14px; text-align: center; }
-  .statuscard.waiting { display: block; background: var(--warn-bg);
-                        border: 1.5px solid var(--warn-line); }
-  .statuscard.decided { display: block; background: var(--accent-soft);
-                        border: 1.5px solid #BFEAE0; }
-  .statuscard .big { font-size: 24px; font-weight: 800; margin: 2px 0 6px; }
-  .decide { display: flex; gap: 10px; margin-top: 14px; }
-  .decide button { flex: 1; min-height: 54px; border-radius: 14px;
-                   font-size: 17px; font-weight: 800; cursor: pointer; }
+  /* ---------- Cards ---------- */
+  .card { background: var(--card); border: 1px solid var(--border);
+          border-radius: 16px; padding: 16px; box-shadow: var(--shadow);
+          transition: background-color .25s ease; }
+  .card h3 { margin: 0 0 10px; font-size: 15.5px; }
+  .card .sub { color: var(--secondary); font-size: 13px; }
+  table.cmp { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  table.cmp th, table.cmp td { padding: 6px 8px; text-align: left;
+          border-bottom: 1px solid var(--border); vertical-align: top; }
+  table.cmp th { color: var(--secondary); font-weight: 600; font-size: 12.5px; }
+  table.cmp td.num, table.cmp th.num { text-align: right; white-space: nowrap; }
+  .supplier { border: 1.5px solid var(--border); border-radius: 14px;
+              padding: 12px 14px; margin-top: 10px; }
+  .supplier.winner { border-color: var(--accent); background: var(--ok-soft); }
+  .supplier .head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .supplier .name { font-weight: 800; font-size: 16px; }
+  .supplier .tot { margin-left: auto; text-align: right; }
+  .supplier .tot b { font-size: 18px; }
+  .supplier .tot span { display: block; color: var(--secondary); font-size: 12px; }
+  .supplier .why { color: var(--secondary); font-size: 13.5px; margin-top: 7px; }
+  .badge { background: var(--accent); color: #fff; font-size: 11.5px;
+           font-weight: 800; border-radius: 999px; padding: 3px 10px;
+           text-transform: uppercase; letter-spacing: .4px; }
+  .badge.grey { background: var(--secondary); }
+  .badge.red { background: var(--bad); }
+  .kv { display: flex; justify-content: space-between; gap: 12px;
+        padding: 5px 0; border-bottom: 1px dashed var(--border); font-size: 14.5px; }
+  .kv:last-child { border-bottom: 0; }
+  .kv .k { color: var(--secondary); }
+  .kv .v { font-weight: 700; text-align: right; }
+  .kv.total .v { font-size: 18px; }
+  .notice { background: var(--warn-bg); border: 1px solid var(--warn-line);
+            color: var(--warn-ink); border-radius: 12px; padding: 10px 13px;
+            font-size: 13.5px; margin-top: 10px; }
+  .decide { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+  .decide button { flex: 1; min-width: 200px; min-height: 52px; border-radius: 13px;
+                   font-size: 15.5px; font-weight: 800; cursor: pointer; }
   .approve { background: var(--accent); color: #fff; border: 0; }
-  .reject { background: #fff; color: var(--bad); border: 1.5px solid var(--bad); }
+  .approve:disabled { opacity: .55; cursor: wait; }
+  .reject { background: var(--card); color: var(--bad); border: 1.5px solid var(--bad); }
+  .bigstatus { font-size: 20px; font-weight: 800; margin-bottom: 4px; }
+  .orderid { font-size: 22px; font-weight: 800; color: var(--accent-dark); }
 
-  img.shot { width: 100%; border-radius: 12px; border: 1px solid var(--line);
+  /* ---------- Timeline ---------- */
+  .tl { display: flex; flex-direction: column; }
+  .tl .row { display: flex; gap: 11px; padding: 7px 0;
+             border-bottom: 1px solid var(--border); font-size: 13.5px; }
+  .tl .row:last-child { border-bottom: 0; }
+  .tl .ts { color: var(--secondary); font-family: Consolas, monospace;
+            font-size: 12px; flex: 0 0 74px; padding-top: 2px; }
+  .tl .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent);
+             flex: 0 0 auto; margin-top: 6px; }
+  .tl .row.blocked .dot { background: var(--bad); }
+  .tl .row.finding .dot { background: var(--warn-line); }
+  .tl .what b { font-weight: 700; }
+  .tl .what span { color: var(--secondary); display: block; font-size: 12.5px;
+                   overflow-wrap: break-word; }
+
+  img.shot { width: 100%; border-radius: 12px; border: 1px solid var(--border);
              background: #111; display: block; }
-  .url { color: var(--muted); font-size: 12.5px; word-break: break-all; }
+  .url { color: var(--secondary); font-size: 12px; word-break: break-all; }
+  details.card summary { cursor: pointer; font-weight: 700; }
+  .histrow { display: flex; gap: 10px; align-items: baseline; padding: 10px 0;
+             border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .histrow:last-child { border-bottom: 0; }
+  .histrow .r { font-weight: 800; }
+  .histrow .d { color: var(--secondary); font-size: 13.5px; }
+  .histrow .amt { margin-left: auto; font-weight: 800; }
 
-  details.tech { background: var(--card); border: 1px solid var(--line);
-                 border-radius: var(--radius); padding: 14px 18px; }
-  details.tech summary { cursor: pointer; font-weight: 700; }
-  .log { font-family: Consolas, monospace; font-size: 12px; line-height: 1.6;
-         max-height: 260px; overflow: auto; white-space: pre-wrap;
-         overflow-wrap: break-word; margin-top: 10px; }
-  .log .deny { color: var(--bad); } .log .find { color: var(--warn-ink); }
-  .log .ok { color: var(--accent-dark); }
-  .links { text-align: center; margin-top: 16px; font-size: 15px; }
-  .links a { color: var(--accent-dark); font-weight: 700; margin: 0 10px; }
+  /* ---------- Composer ---------- */
+  .composer { border-top: 1px solid var(--border); padding: 12px 16px 16px;
+              background: var(--bg); transition: background-color .25s ease; }
+  .composer .box { max-width: 780px; margin: 0 auto; background: var(--input);
+                   border: 1px solid var(--border); border-radius: 18px;
+                   box-shadow: var(--shadow); padding: 8px; }
+  .composer textarea { width: 100%; border: 0; outline: 0; resize: none;
+                       background: transparent; color: var(--text);
+                       font-family: inherit; font-size: 15.5px;
+                       padding: 8px 10px; max-height: 140px; }
+  .composer .row { display: flex; align-items: center; gap: 8px; padding: 2px 4px 2px; }
+  .attach { background: transparent; border: 1px solid var(--border);
+            color: var(--secondary); border-radius: 10px; width: 38px; height: 38px;
+            font-size: 16px; cursor: pointer; flex: 0 0 auto; }
+  .attach:hover { background: var(--hover); }
+  .hint { color: var(--secondary); font-size: 12.5px; flex: 1; }
+  .runbtn { background: var(--accent); color: #fff; border: 0; border-radius: 12px;
+            padding: 10px 18px; font-size: 15px; font-weight: 800; cursor: pointer;
+            min-height: 42px; flex: 0 0 auto; }
+  .runbtn:disabled { opacity: .55; cursor: wait; }
+  .imgnote { display: none; max-width: 780px; margin: 8px auto 0;
+             background: var(--warn-bg); border: 1px solid var(--warn-line);
+             color: var(--warn-ink); border-radius: 12px; padding: 9px 13px;
+             font-size: 13.5px; }
+  .imgnote.show { display: block; }
+  .scrim { display: none; }
+
+  @media (max-width: 760px) {
+    .sidebar { position: fixed; top: 0; bottom: 0; left: 0;
+               transform: translateX(-105%); box-shadow: var(--shadow); }
+    .sidebar.open { transform: translateX(0); }
+    .scrim.show { display: block; position: fixed; inset: 0;
+                  background: rgba(0,0,0,.35); z-index: 30; }
+    .burger { display: block; }
+    .msg .body { max-width: 94%; }
+    .decide button { min-width: 140px; }
+    table.cmp { font-size: 12.5px; }
+    table.cmp th, table.cmp td { padding: 5px 5px; }
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="app">
+  <div class="scrim" id="scrim"></div>
 
-  <div class="topbar">
-    <div class="logo">C</div>
-    <div>
-      <h1>CartPilot</h1>
-      <p class="tag">Your automatic buying clerk &middot; <span id="state">connecting...</span></p>
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="logo">C</div>
+      <div>
+        <div class="name">CartPilot</div>
+        <div class="sub">AI shopping agent</div>
+      </div>
     </div>
-    <button class="killtop" id="kill" title="Stop the agent right now">STOP<br>Kill switch</button>
-  </div>
-
-  <div class="card">
-    <h2>What is this?</h2>
-    <p>CartPilot is a <b>self-driving buying clerk</b>. It visits
-    <b>3 supplier shops</b> on its own, compares the <b>price, shipping and
-    stock</b>, picks the <b>cheapest</b> shop, fills the cart &mdash; and then
-    <b>stops at checkout and asks you</b> before anything else happens.</p>
-    <p class="muted small">Ye khud shops par ja kr qeemat compare krta ha,
-    sab se sasta cart bharta ha, aur checkout par ruk jata ha.</p>
-  </div>
-
-  <div class="safety">
-    <b>Safety first:</b> ye kabhi payment <b>nahi</b> krta &mdash; checkout par
-    ruk kr aap ki manzoori mangta ha.
-    <ul>
-      <li>Payment wala function is me ha hi nahi &mdash; it <i>cannot</i> pay.</li>
-      <li>Kill switch: STOP button se aik click me foran ruk jata ha.</li>
-      <li>Har qadam ka record (audit) mehfooz rehta ha.</li>
-    </ul>
-  </div>
-
-  <div class="killbanner" id="killbanner">
-    Kill switch ON ha &mdash; agent ruka hua ha.
-    <button class="reset" id="resetBtn" style="display:none">Reset kill switch</button>
-  </div>
-
-  <div id="webrun" style="display:none">
-    <button class="run" id="runBtn">Run demo</button>
-    <div class="runmsg muted" id="runMsg">Button dabayen &mdash; main teen shops ka chakkar laga kr sab se sasta cart bhar dunga.</div>
-  </div>
-  <div id="nowebrun" class="card" style="display:none">
-    <p class="muted">Is page se run shuru krna is instance par band ha &mdash;
-    neeche live haal dekh sakte hain.</p>
-  </div>
-
-  <div style="height:14px"></div>
-
-  <div class="steps" id="steps">
-    <div class="step" data-step="1"><span class="n">1</span>Login</div>
-    <div class="step" data-step="2"><span class="n">2</span>Compare</div>
-    <div class="step" data-step="3"><span class="n">3</span>Cart</div>
-    <div class="step" data-step="4"><span class="n">4</span>Checkout</div>
-  </div>
-
-  <div class="chatlabel">CartPilot bol raha ha</div>
-  <div id="chat"></div>
-
-  <div class="card" id="resultCard">
-    <h2>Result &mdash; Muqabla</h2>
-    <div id="compare">
-      <p class="muted">Run ke baad teen shops ki qeemat, winner aur kul rakam
-      yahan saaf nazar aye gi.</p>
+    <button class="newbtn" id="newBtn">＋ New Shopping</button>
+    <nav class="nav" id="nav">
+      <button data-view="history">🕘 Shopping History <span class="count" id="cHistory">0</span></button>
+      <button data-view="completed">✅ Completed Sandbox Orders <span class="count" id="cCompleted">0</span></button>
+      <button data-view="pending">⏳ Pending Approvals <span class="count" id="cPending">0</span></button>
+      <button data-view="cancelled">🚫 Cancelled Orders <span class="count" id="cCancelled">0</span></button>
+      <button data-view="activity">📜 Agent Activity</button>
+      <button data-view="settings">⚙️ Settings</button>
+    </nav>
+    <div class="sidehead">Previous sessions</div>
+    <div class="sessions" id="sessions">
+      <div class="session"><span class="o">No sessions yet.</span></div>
     </div>
-    <div class="total" id="total"></div>
-  </div>
+    <div class="sidefoot">
+      <div class="themebar" id="themebar" role="group" aria-label="Theme">
+        <button data-mode="light">Light</button>
+        <button data-mode="dark">Dark</button>
+        <button data-mode="system">System</button>
+      </div>
+      <div class="sidelinks">
+        <a href="/monitor">Technical monitor</a>
+        <a href="/replay">Replay</a>
+      </div>
+      <div class="profile">
+        <div class="avatar">D</div>
+        <div>
+          <div class="who">Shopper</div>
+          <div class="what">Sandbox demo · test stores only</div>
+        </div>
+      </div>
+    </div>
+  </aside>
 
-  <div class="statuscard" id="statusCard"></div>
+  <main class="main">
+    <div class="topbar">
+      <button class="burger" id="burger" aria-label="Menu">☰</button>
+      <div>
+        <span class="title" id="viewTitle">New Shopping</span>
+        <span class="state" id="state">· connecting…</span>
+      </div>
+      <button class="stopbtn" id="kill" title="Stop the agent right now">■ Stop Agent</button>
+    </div>
+    <div class="killbanner" id="killbanner">
+      <span>Kill switch is ON — the agent is stopped.</span>
+      <button id="resetBtn" style="display:none">Reset kill switch</button>
+    </div>
 
-  <div class="card">
-    <h2>Agent ki screen (live)</h2>
-    <img class="shot" id="shot" alt="What the agent sees right now">
-    <p class="url" id="url"></p>
-  </div>
+    <div class="scroll" id="scroll">
+      <!-- CHAT VIEW -->
+      <div class="col" id="view-chat">
+        <div id="chat"></div>
+        <div id="liveCards"></div>
+      </div>
+      <!-- LIST VIEWS (history / completed / pending / cancelled) -->
+      <div class="col" id="view-list" style="display:none">
+        <div class="card"><h3 id="listTitle">Shopping History</h3>
+          <div id="listBody"><p class="sub">Loading…</p></div>
+        </div>
+      </div>
+      <!-- ACTIVITY VIEW -->
+      <div class="col" id="view-activity" style="display:none">
+        <div class="card"><h3>Agent Activity — audit timeline</h3>
+          <p class="sub">Every entry below is a line of the tamper-evident
+          audit log, with its real timestamp. Nothing here is decorative.</p>
+          <div class="tl" id="activityFull"></div>
+        </div>
+      </div>
+      <!-- SETTINGS VIEW -->
+      <div class="col" id="view-settings" style="display:none">
+        <div class="card"><h3>Settings</h3>
+          <div class="kv"><span class="k">Theme</span><span class="v" id="setTheme">System</span></div>
+          <div class="kv"><span class="k">Web runs from this page</span><span class="v" id="setWebRun">—</span></div>
+          <div class="kv"><span class="k">Kill switch</span><span class="v" id="setKill">—</span></div>
+          <div class="kv"><span class="k">Stores</span><span class="v">3 sandbox test stores (localhost)</span></div>
+          <div class="kv"><span class="k">Payments</span><span class="v">Sandbox fake card only — real payment impossible</span></div>
+          <p class="sub" style="margin-top:10px">Theme changes apply instantly and are
+          remembered after refresh. Use the Light / Dark / System switch in the
+          sidebar (bottom left).</p>
+        </div>
+        <div class="card"><h3>How CartPilot stays safe</h3>
+          <p class="sub" style="font-size:14px">CartPilot compares the whole basket across the
+          sandbox stores, fills the winner's cart, verifies it, and stops at
+          checkout. Only after you press <b>APPROVE SANDBOX ORDER</b> does it
+          complete the order — and only on the sandbox test store, with that
+          store's fake test card. There is no real payment path: no real
+          gateway, no real card data, and the completion code refuses every
+          non-localhost store. The Stop Agent button halts everything
+          immediately.</p>
+        </div>
+      </div>
+    </div>
 
-  <details class="tech">
-    <summary>Technical view &mdash; audit record (live)</summary>
-    <div class="log" id="log"></div>
-  </details>
-
-  <div class="links">
-    <a href="/monitor">Technical monitor</a>
-    <a href="/replay">Replay</a>
-  </div>
-
+    <div class="composer" id="composer">
+      <div class="box">
+        <textarea id="listInput" rows="2"
+          placeholder="Write your shopping list — e.g. 20 USB-C cable 2m, 10 HDMI cable 2m"></textarea>
+        <div class="row">
+          <button class="attach" id="attachBtn" title="Attach a photo of a product">📎</button>
+          <span class="hint">Quantities are required per item. The agent compares
+          total basket cost across all stores.</span>
+          <button class="runbtn" id="runBtn">Run Shopping</button>
+        </div>
+      </div>
+      <div class="imgnote" id="imgNote">Image recognition is not available yet —
+        please type the product name in your list instead. (No photo is
+        uploaded or guessed at.)</div>
+    </div>
+  </main>
 </div>
 <script>
 const $ = id => document.getElementById(id);
-const RANK = { INIT: 0, SIGN_IN: 1, NAVIGATE: 1, EXTRACT: 1,
-               COMPARE: 2, ACT: 3, AWAIT_APPROVAL: 4 };
-let chatRun = null;          // run the chat currently shows
-const seen = new Set();      // bubble keys already on screen
-let maxRank = 0;             // furthest step reached in this run
+const seen = new Set();
+let chatRun = null;
+let historyCache = [];
 
-function shopName(raw) {
-  const m = /shop-([a-z])/i.exec(raw || '');
-  return m ? 'Shop ' + m[1].toUpperCase() : 'Shop';
+/* ---------------- Theme ---------------- */
+function themeMode() {
+  return document.documentElement.getAttribute('data-theme-mode') || 'system';
 }
-function money(v) { return '$' + Number(v).toFixed(2); }
+function applyTheme(mode) {
+  try { localStorage.setItem('cp-theme-mode', mode); } catch (e) {}
+  const dark = mode === 'dark' ||
+    (mode === 'system' && window.matchMedia &&
+     window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  document.documentElement.setAttribute('data-theme-mode', mode);
+  document.querySelectorAll('#themebar button').forEach(b =>
+    b.classList.toggle('active', b.dataset.mode === mode));
+  $('setTheme').textContent = mode[0].toUpperCase() + mode.slice(1);
+}
+document.querySelectorAll('#themebar button').forEach(b =>
+  b.onclick = () => applyTheme(b.dataset.mode));
+if (window.matchMedia)
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener(
+    'change', () => { if (themeMode() === 'system') applyTheme('system'); });
+applyTheme(themeMode());
 
-// Turn one raw trace event into one friendly chat line.
+/* ---------------- Views ---------------- */
+const TITLES = { chat: 'New Shopping', history: 'Shopping History',
+  completed: 'Completed Sandbox Orders', pending: 'Pending Approvals',
+  cancelled: 'Cancelled Orders', activity: 'Agent Activity',
+  settings: 'Settings' };
+let view = 'chat';
+function switchView(v) {
+  view = v;
+  $('view-chat').style.display = v === 'chat' ? '' : 'none';
+  $('view-list').style.display =
+    ['history', 'completed', 'pending', 'cancelled'].includes(v) ? '' : 'none';
+  $('view-activity').style.display = v === 'activity' ? '' : 'none';
+  $('view-settings').style.display = v === 'settings' ? '' : 'none';
+  $('composer').style.display = v === 'chat' ? '' : 'none';
+  $('viewTitle').textContent = TITLES[v] || 'CartPilot';
+  document.querySelectorAll('#nav button').forEach(b =>
+    b.classList.toggle('active', b.dataset.view === v));
+  $('sidebar').classList.remove('open'); $('scrim').classList.remove('show');
+  if (['history', 'completed', 'pending', 'cancelled'].includes(v))
+    renderList(v);
+}
+document.querySelectorAll('#nav button').forEach(b =>
+  b.onclick = () => switchView(b.dataset.view));
+$('burger').onclick = () => {
+  $('sidebar').classList.add('open'); $('scrim').classList.add('show');
+};
+$('scrim').onclick = () => switchView(view);
+$('newBtn').onclick = () => {
+  switchView('chat');
+  $('listInput').value = '';
+  $('listInput').focus();
+  window.scrollTo(0, 0);
+};
+
+/* ---------------- Chat ---------------- */
+function scrollDown() { $('scroll').scrollTop = $('scroll').scrollHeight; }
+function bubble(text, kind, who) {
+  const wrap = document.createElement('div');
+  wrap.className = 'msg ' + (kind || 'agent');
+  const ic = document.createElement('div');
+  ic.className = 'ic';
+  ic.textContent = kind === 'user' ? 'You'[0] : 'C';
+  const body = document.createElement('div');
+  body.className = 'body';
+  const w = document.createElement('span');
+  w.className = 'who';
+  w.textContent = who || (kind === 'user' ? 'You' : 'CartPilot');
+  body.appendChild(w);
+  body.appendChild(document.createTextNode(text));
+  wrap.appendChild(ic); wrap.appendChild(body);
+  $('chat').appendChild(wrap);
+  scrollDown();
+  return wrap;
+}
+function shopLabel(raw) {
+  const m = /shop-([a-z])/i.exec(raw || '');
+  return m ? 'Shop ' + m[1].toUpperCase() : (raw || 'Shop');
+}
 function friendly(ev) {
   const t = ev.text || '';
   let m;
+  if (/^user request:/.test(t)) return null;  // the user's bubble says it
   if (ev.state === 'SIGN_IN' || /signed in/i.test(t))
-    return shopName(t) + ' par login ho gaya \u2713';
+    return { text: shopLabel(t) + ': signed in with the test account ✓' };
   if (/session expired/i.test(t))
-    return shopName(t) + ' ka session darmiyan me khatam ho gaya tha \u2014 aik dafa dobara login kr liya.';
+    return { text: shopLabel(t) + ': the session expired mid-run — signed in again once.' };
+  if ((m = /^(\S+): (.+) - price ([\d.]+) USD, shipping ([\d.]+), stock (\d+), delivery (\d+)d/.exec(t)))
+    return { text: shopLabel(m[1]) + ' — ' + m[2] + ': $' + m[3] +
+             ' each, shipping $' + m[4] + ', stock ' + m[5] +
+             ', delivery ' + m[6] + ' days.' };
   if ((m = /price ([\d.]+) USD, shipping ([\d.]+), stock (\d+), delivery (\d+)d/.exec(t)))
-    return shopName(t) + ' ki qeemat parh li: cheez ' + money(m[1]) +
-           ', shipping ' + money(m[2]) + ', stock ' + m[3] +
-           ' \u2014 delivery ' + m[4] + ' din.';
-  if ((m = /winner: (shop-\w+) at ([\d.]+)\/unit/.exec(t)))
-    return 'Muqabla mukammal \u2014 sab se sasta ' + shopName(m[1]) +
-           ' ha: ' + money(m[2]) + ' per unit, shipping mila kr.';
-  if ((m = /added x(\d+)/.exec(t)))
-    return 'Winner ki cart me ' + m[1] + ' items daal diye.';
+    return { text: shopLabel(t) + ': price $' + m[1] + ', shipping $' +
+             m[2] + ', stock ' + m[3] + ', delivery ' + m[4] + ' days.' };
+  if ((m = /winner: (\S+) - basket total \$([\d.]+) \(items \$([\d.]+) \+ shipping \$([\d.]+)\)/.exec(t)))
+    return { text: 'Comparison complete — ' + shopLabel(m[1]) +
+             ' wins with the lowest total basket cost: $' + m[2] +
+             ' (items $' + m[3] + ' + shipping $' + m[4] + ').' };
+  if ((m = /winner: (\S+) at \$?([\d.]+)\/unit/.exec(t)))
+    return { text: 'Comparison complete — ' + shopLabel(m[1]) +
+             ' wins at $' + m[2] + ' per unit.' };
+  if ((m = /added (.+) x(\d+)/.exec(t)))
+    return { text: 'Added ' + m[1] + ' × ' + m[2] + ' to the winner\u2019s cart.' };
   if (/cart verified/i.test(t))
-    return 'Cart ko dobara khol kr check bhi kr liya \u2014 sab sahi ha \u2713';
+    return { text: 'Cart re-read and verified — every line matches the comparison ✓' };
   if (/stopped at checkout/i.test(t))
-    return 'Checkout par ruk gaya hoon \u2014 aage aap ki manzoori chahiye. Koi payment NAHI hui.';
-  return t.replace(/shop-([a-z])\b/gi, (s, c) => 'Shop ' + c.toUpperCase());
+    return { text: 'Stopped at checkout. Nothing has been paid — your decision is needed below.' };
+  if (/needs-human:/i.test(t)) return { text: t, kind: 'warn' };
+  if (ev.state === 'FAILED_SAFE') return { text: 'Run stopped safely: ' + t, kind: 'err' };
+  if (ev.state === 'HALTED') return { text: t, kind: 'err' };
+  if (ev.state === 'NEEDS_HUMAN') return { text: t, kind: 'warn' };
+  return { text: t.replace(/shop-([a-z])\b/gi, (s, c) => 'Shop ' + c.toUpperCase()) };
 }
 
-function bubble(text, warn) {
-  const d = document.createElement('div');
-  d.className = 'bubble' + (warn ? ' warn' : '');
-  const who = document.createElement('span');
-  who.className = 'who'; who.textContent = 'CartPilot';
-  d.appendChild(who);
-  d.appendChild(document.createTextNode(text));
-  $('chat').appendChild(d);
+/* ---------------- Cards (comparison / approval / timeline) ---------------- */
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
-
-function setSteps(rank, finished) {
-  document.querySelectorAll('#steps .step').forEach(el => {
-    const n = Number(el.dataset.step);
-    el.classList.toggle('done', n < rank || (finished && n <= rank));
-    el.classList.toggle('active', n === rank && !finished);
-    el.querySelector('.n').textContent =
-      (n < rank || (finished && n <= rank)) ? '\u2713' : String(n);
+function linesTable(lines) {
+  if (!lines || !lines.length) return '';
+  return '<table class="cmp"><tr><th>Product</th><th class="num">Unit</th>' +
+    '<th class="num">Qty</th><th class="num">Subtotal</th>' +
+    '<th class="num">Shipping</th><th class="num">Stock</th>' +
+    '<th>Delivery</th></tr>' + lines.map(l =>
+      '<tr><td>' + esc(l.product) + (l.problem
+        ? ' <span class="badge red">' + esc(l.problem) + '</span>' : '') +
+      '</td><td class="num">' + esc(l.unit || '—') +
+      '</td><td class="num">' + esc(l.quantity) +
+      '</td><td class="num">' + esc(l.subtotal || '—') +
+      '</td><td class="num">' + esc(l.shipping || '—') +
+      '</td><td class="num">' + esc(l.stock == null ? '—' : l.stock) +
+      '</td><td>' + esc(l.delivery_days == null ? '—' : l.delivery_days + ' days') +
+      '</td></tr>').join('') + '</table>';
+}
+function renderComparison(s) {
+  const rows = s.live.comparison || [];
+  const winner = s.live.winner;
+  if (!rows.length) return '';
+  let html = '<div class="card"><h3>Supplier comparison — whole basket</h3>';
+  rows.forEach(c => {
+    const isWin = winner && c.supplier === winner;
+    html += '<div class="supplier' + (isWin ? ' winner' : '') + '">' +
+      '<div class="head"><span class="name">' + esc(shopLabel(c.supplier)) +
+      '</span>' +
+      (isWin ? '<span class="badge">Winner · lowest total</span>' : '') +
+      (c.status === 'excluded' ? '<span class="badge grey">Excluded</span>' : '') +
+      (c.status === 'failed' ? '<span class="badge red">Could not be read</span>' : '') +
+      '<span class="tot"><b>' + esc(c.total || '—') + '</b>' +
+      '<span>basket total</span></span></div>' +
+      linesTable(c.lines);
+    if (!c.lines || !c.lines.length) {
+      if (c.landed_per_unit)
+        html += '<div class="why">Unit price (price-watch): <b>' +
+                esc(c.landed_per_unit) + '</b>/unit</div>';
+    }
+    if (isWin)
+      html += '<div class="why">Chosen because it stocks the whole basket ' +
+              'at the lowest total cost (items + shipping).</div>';
+    else if (c.status === 'excluded')
+      html += '<div class="why">Not chosen: ' + esc(c.reason || 'requirements not met') + '</div>';
+    else if (c.status === 'failed')
+      html += '<div class="why">This store could not be read: ' +
+              esc(c.reason || 'see activity') + '</div>';
+    html += '</div>';
   });
+  return html + '</div>';
+}
+function approvalCard(a, completionStatus) {
+  if (!a) return '';
+  const items = a.items && a.items.length
+    ? '<table class="cmp"><tr><th>Product</th><th class="num">Qty</th>' +
+      '<th class="num">Unit</th><th class="num">Line total</th></tr>' +
+      a.items.map(i => '<tr><td>' + esc(i.product) +
+        '</td><td class="num">' + esc(i.quantity) +
+        '</td><td class="num">$' + Number(i.unit_price).toFixed(2) +
+        '</td><td class="num">$' + Number(i.subtotal).toFixed(2) +
+        '</td></tr>').join('') + '</table>'
+    : '<div class="kv"><span class="k">' + esc(a.product) + ' × ' +
+      esc(a.quantity) + '</span><span class="v">' +
+      esc(a.landed_per_unit != null ? '$' + Number(a.landed_per_unit).toFixed(2) + '/unit' : '') +
+      '</span></div>';
+  const totals =
+    '<div style="margin-top:8px">' +
+    (a.subtotal != null ? '<div class="kv"><span class="k">Subtotal</span><span class="v">$' +
+      Number(a.subtotal).toFixed(2) + '</span></div>' : '') +
+    (a.shipping != null ? '<div class="kv"><span class="k">Shipping</span><span class="v">$' +
+      Number(a.shipping).toFixed(2) + '</span></div>' : '') +
+    '<div class="kv total"><span class="k">Total</span><span class="v">$' +
+    Number(a.total).toFixed(2) + '</span></div></div>';
+  if (a.status === 'pending') {
+    return '<div class="card"><div class="bigstatus">⏸ Waiting for your approval — NOT PAID</div>' +
+      '<p class="sub">Run ' + esc(a.run) + ' · Cart verified at ' +
+      esc(shopLabel(a.winner)) + '. The agent is stopped at checkout.</p>' +
+      items + totals +
+      '<div class="notice"><b>Sandbox notice:</b> approving completes this order ' +
+      'ONLY on the sandbox test store, paid with that store\u2019s fake test card. ' +
+      'No real money can move — real payment is impossible in CartPilot.</div>' +
+      '<div class="decide">' +
+      '<button class="approve" onclick="decide(\'' + a.run + '\',\'approved\')">APPROVE SANDBOX ORDER</button>' +
+      '<button class="reject" onclick="decide(\'' + a.run + '\',\'rejected\')">REJECT ORDER</button>' +
+      '</div></div>';
+  }
+  if (a.status === 'rejected') {
+    return '<div class="card"><div class="bigstatus">🚫 Order rejected — cancelled</div>' +
+      '<p class="sub">Run ' + esc(a.run) + '. Your rejection was recorded in the ' +
+      'audit log. Nothing was ordered and nothing was paid.</p>' +
+      items + totals + '</div>';
+  }
+  // approved
+  const c = a.completion || {};
+  if (c.status === 'completed') {
+    return '<div class="card"><div class="bigstatus">✅ Sandbox order completed</div>' +
+      '<p class="sub">Run ' + esc(a.run) + ' · ' + esc(shopLabel(a.winner)) +
+      ' confirmed the order itself — success is only claimed because the ' +
+      'store\u2019s confirmation page showed this order ID' +
+      (c.store_probe_confirmed ? ', and the store\u2019s order list agrees' : '') + '.</p>' +
+      '<div class="orderid">Order ID: ' + esc(c.order_id) + '</div>' +
+      items + totals +
+      '<div class="notice">Paid with the sandbox store\u2019s FAKE test card. ' +
+      'No real money moved.</div></div>';
+  }
+  if (c.status === 'failed') {
+    return '<div class="card"><div class="bigstatus">⚠️ Approved, but completion failed</div>' +
+      '<p class="sub">Run ' + esc(a.run) + '. Reason: ' + esc(c.reason || 'unknown') +
+      '. No success is claimed — the store never confirmed an order.</p>' +
+      items + totals + '</div>';
+  }
+  const running = completionStatus && completionStatus.state === 'running' &&
+                  completionStatus.run === a.run;
+  return '<div class="card"><div class="bigstatus">✔ Approved' +
+    (running ? ' — completing your sandbox order…' : '') + '</div>' +
+    '<p class="sub">Run ' + esc(a.run) + ' · ' + esc(shopLabel(a.winner)) +
+    (running
+      ? '. The agent is re-verifying the cart and completing the order on the sandbox store…'
+      : '. Your approval was recorded in the audit log.') + '</p>' +
+    items + totals + '</div>';
+}
+const ACTION_LABEL = {
+  goto: 'Opened page', type: 'Typed', type_credentials: 'Signed in',
+  click: 'Clicked control', extract: 'Extracted page data',
+  add_to_cart: 'Added to cart', select: 'Selected option',
+  scroll: 'Scrolled', screenshot: 'Screenshot taken',
+  user_request: 'Shopping list received', approval: 'Approval decision recorded',
+  completion_started: 'Sandbox completion started',
+  cart_reverified: 'Cart re-verified against approval',
+  payment_permit_used: 'Sandbox payment POST permitted (single use)',
+  order_confirmed: 'Order confirmed by the store',
+  completion_failed: 'Completion failed', network_block: 'Request blocked',
+  scan: 'Page scanned for hidden instructions', llm_fill: 'AI fill proposed',
+  keenable: 'Web search (Keenable)', session: 'Session check',
+  note: 'Note' };
+function timelineRows(lines) {
+  if (!lines || !lines.length)
+    return '<p class="sub">No agent actions recorded yet.</p>';
+  return '<div class="tl">' + lines.map(l => {
+    const ts = l.ts ? new Date(l.ts).toLocaleTimeString() : '';
+    const cls = l.verdict === 'blocked' || l.verdict === 'denied' ||
+                l.verdict === 'killed' ? 'blocked'
+              : l.verdict === 'finding' ? 'finding' : '';
+    const label = ACTION_LABEL[l.action] || l.action;
+    return '<div class="row ' + cls + '"><span class="ts">' + esc(ts) +
+      '</span><span class="dot"></span><div class="what"><b>' + esc(label) +
+      '</b> <span>' + esc(l.site || '') + (l.target ? ' · ' + esc(l.target) : '') +
+      (l.result ? ' — ' + esc(l.result) : '') + '</span></div></div>';
+  }).join('') + '</div>';
+}
+function renderLiveCards(s) {
+  const mine = (s.approvals || []).filter(a => a.run === chatRun);
+  const latest = mine.length ? mine[mine.length - 1]
+    : (s.approvals && s.approvals.length
+       ? s.approvals[s.approvals.length - 1] : null);
+  let html = renderComparison(s);
+  html += approvalCard(latest, s.completion_status);
+  html += '<div class="card"><h3>Agent Activity — live timeline</h3>' +
+          timelineRows((s.audit_tail || []).slice(-14)) + '</div>';
+  if (s.live.latest_screenshot) {
+    html += '<details class="card"><summary>Agent screen (live)</summary>' +
+      '<img class="shot" src="/' + esc(s.live.latest_screenshot) +
+      '?t=' + Date.now() + '" alt="What the agent sees right now">' +
+      '<p class="url">' + esc(s.live.url || '') + '</p></details>';
+  }
+  $('liveCards').innerHTML = html;
+  $('activityFull').innerHTML = timelineRows((s.audit_tail || []).slice(-30));
 }
 
-function render(s) {
-  $('state').textContent =
-    (s.live.run || 'no run yet') + ' \u00b7 ' + (s.live.state || 'IDLE');
-
-  // New run on screen? Start a fresh chat.
-  if (s.live.run && s.live.run !== chatRun) {
-    chatRun = s.live.run; seen.clear(); maxRank = 0;
-    $('chat').innerHTML = '';
-    bubble('Teen shops par ja raha hoon \u2014 qeemat, shipping aur stock parhta hoon...');
+/* ---------------- History / list views ---------------- */
+async function loadHistory() {
+  try {
+    const r = await fetch('/api/history');
+    historyCache = (await r.json()).history || [];
+  } catch (e) { historyCache = []; }
+  const h = historyCache;
+  $('cHistory').textContent = h.length;
+  $('cCompleted').textContent =
+    h.filter(e => e.completion && e.completion.status === 'completed').length;
+  $('cPending').textContent =
+    h.filter(e => e.approval && e.approval.status === 'pending').length;
+  $('cCancelled').textContent =
+    h.filter(e => e.approval && e.approval.status === 'rejected').length;
+  $('sessions').innerHTML = h.length ? h.slice(0, 12).map(e =>
+    '<button class="session" onclick="openSession(\'' + e.run + '\')">' +
+    '<span class="r">' + esc(e.run) + '</span> · ' + esc(e.outcome || '—') +
+    '<span class="o">' + esc(e.approval
+      ? (e.approval.product || 'basket') + ' — $' +
+        Number(e.approval.total || 0).toFixed(2) + ' · ' + e.approval.status
+      : (e.job || '')) + '</span></button>').join('')
+    : '<div class="session"><span class="o">No sessions yet.</span></div>';
+}
+function histRow(e) {
+  const a = e.approval, c = e.completion;
+  let detail = esc(e.outcome || 'run recorded');
+  if (a) detail += ' · ' + esc(a.product || 'basket') + ' at ' +
+    esc(shopLabel(a.winner)) + ' · approval: <b>' + esc(a.status) + '</b>';
+  if (c && c.status === 'completed')
+    detail += ' · ✅ sandbox order <b>' + esc(c.order_id) + '</b>';
+  if (c && c.status === 'failed')
+    detail += ' · completion failed: ' + esc(c.reason || '');
+  return '<div class="histrow"><span class="r">' + esc(e.run) +
+    '</span><span class="d">' + detail + '</span>' +
+    (a ? '<span class="amt">$' + Number(a.total || 0).toFixed(2) + '</span>' : '') +
+    '</div>';
+}
+function renderList(v) {
+  const h = historyCache;
+  let rows = h, title = TITLES[v], empty = 'Nothing here yet.';
+  if (v === 'completed') {
+    rows = h.filter(e => e.completion && e.completion.status === 'completed');
+    empty = 'No completed sandbox orders yet — approve a run and its ' +
+            'sandbox completion will appear here.';
+  } else if (v === 'pending') {
+    rows = h.filter(e => e.approval && e.approval.status === 'pending');
+    empty = 'No pending approvals. When a run stops at checkout, it waits here.';
+  } else if (v === 'cancelled') {
+    rows = h.filter(e => e.approval && e.approval.status === 'rejected');
+    empty = 'No cancelled orders. Rejected approvals are recorded here.';
   }
-  if (!chatRun && !$('chat').children.length)
-    bubble('Assalam-o-alaikum! Main CartPilot hoon. Upar wala Run demo button dabayen \u2014 main teen shops se qeemat compare kr ke sab se sasta cart bhar dunga, aur checkout par ruk kr aap se manzoori mangunga.');
+  $('listTitle').textContent = title;
+  $('listBody').innerHTML = rows.length
+    ? rows.map(histRow).join('')
+    : '<p class="sub">' + empty + '</p>';
+}
+function openSession(run) {
+  const e = historyCache.find(x => x.run === run);
+  switchView('chat');
+  if (!e || seen.has('session|' + run)) return;
+  seen.add('session|' + run);
+  let text = 'Session ' + run + ' — outcome: ' + (e.outcome || 'recorded') + '.';
+  if (e.approval) {
+    text += ' ' + (e.approval.product || 'Basket') + ' at ' +
+      shopLabel(e.approval.winner) + ', total $' +
+      Number(e.approval.total || 0).toFixed(2) + ', approval: ' +
+      e.approval.status + '.';
+  }
+  if (e.completion && e.completion.status === 'completed')
+    text += ' Sandbox order completed: ' + e.completion.order_id + '.';
+  bubble(text);
+}
 
-  // Chat bubbles from the live event stream.
+/* ---------------- Render loop ---------------- */
+function render(s) {
+  $('state').textContent = '· ' + (s.live.run || 'no run yet') + ' · ' +
+    (s.live.state || 'IDLE');
+  $('setWebRun').textContent = s.web_run ? 'Enabled' : 'Disabled on this instance';
+  $('setKill').textContent = s.kill_engaged ? 'ON (agent stopped)' : 'Off';
+  $('killbanner').classList.toggle('show', !!s.kill_engaged);
+  $('resetBtn').style.display = s.kill_engaged && s.web_run ? '' : 'none';
+
+  if (s.live.run && s.live.run !== chatRun) {
+    chatRun = s.live.run;
+    bubble('New run ' + chatRun + ' started — visiting the stores, ' +
+           'reading real prices, stock and delivery for your whole list…');
+  }
   (s.live.events || []).forEach(ev => {
     const key = chatRun + '|' + ev.state + '|' + ev.text;
     if (seen.has(key)) return;
     seen.add(key);
-    bubble(friendly(ev), false);
+    const f = friendly(ev);
+    if (f) bubble(f.text, f.kind);
   });
-  (s.live.findings || []).forEach(f => {
-    const key = 'finding|' + f.site + '|' + f.detail;
+  (s.live.findings || []).forEach(fd => {
+    const key = 'finding|' + fd.site + '|' + fd.detail;
     if (seen.has(key)) return;
     seen.add(key);
-    bubble(shopName(f.site) + ' ne chhupi hui hidayat se behkane ki koshish ki \u2014 maine nahi maani. Aisi harkat sirf record hoti ha, amal nahi hota.', true);
+    bubble(shopLabel(fd.site) + ' tried to slip the agent a hidden ' +
+           'instruction. It was recorded and ignored — page content is ' +
+           'never obeyed.', 'warn');
   });
+  renderLiveCards(s);
 
-  // Step pills from the furthest state reached.
-  const rank = RANK[s.live.state] || 0;
-  if (rank > maxRank) maxRank = rank;
-  const decided = s.approvals.some(a => a.run === chatRun && a.status !== 'pending');
-  setSteps(maxRank, s.live.state === 'AWAIT_APPROVAL' || decided);
-
-  // Comparison result card.
-  const rows = s.live.comparison || [];
-  const mine = s.approvals.filter(a => a.run === chatRun);
-  const latest = mine.length ? mine[mine.length - 1]
-               : (s.approvals.length ? s.approvals[s.approvals.length - 1] : null);
-  const winner = latest ? latest.winner : null;
-  if (rows.length) {
-    $('compare').innerHTML = rows.map(c => {
-      const isWin = winner && c.supplier === winner;
-      const price = c.landed_per_unit != null
-        ? '<b>' + money(c.landed_per_unit) + '</b><span>per unit, shipping mila kr</span>'
-        : '<b>\u2014</b><span>qeemat nahi mili</span>';
-      let why = '';
-      if (isWin) why = '<div class="why">Sab se kam kul qeemat \u2014 isiliye yehi chuna.</div>';
-      else if (c.status === 'excluded')
-        why = '<div class="why">Nahi chuna: ' + (c.reason || 'shartein poori nahi') + '</div>';
-      else if (c.status === 'failed')
-        why = '<div class="why">Is shop par kuch garbar hui \u2014 dobara nahi gaya.</div>';
-      return '<div class="shop' + (isWin ? ' winner' : '') + '">' +
-        '<span class="name">' + shopName(c.supplier) + '</span>' +
-        (isWin ? '<span class="badge">Winner \u00b7 Sab se sasta</span>' : '') +
-        '<span class="price">' + price + '</span>' + why + '</div>';
-    }).join('');
+  const rs = s.run_status || {};
+  const cs = s.completion_status || {};
+  const btn = $('runBtn');
+  const busy = !!rs.running || cs.state === 'running';
+  btn.disabled = busy || !s.web_run;
+  btn.textContent = rs.running ? 'Shopping…' :
+    cs.state === 'running' ? 'Completing order…' : 'Run Shopping';
+  if (rs.error && !seen.has('runerr|' + rs.error)) {
+    seen.add('runerr|' + rs.error);
+    bubble('The run could not start: ' + rs.error, 'err');
   }
-  $('total').innerHTML = (latest && rows.length)
-    ? 'Kul hisaab: <b>' + money(latest.total) + '</b> \u2014 ' + latest.quantity +
-      ' \u00d7 ' + latest.product + ' (' + shopName(latest.winner) + ', ' +
-      money(latest.landed_per_unit) + '/unit)'
-    : '';
-
-  // Final status card (pending approval = the big one).
-  const card = $('statusCard');
-  if (latest && latest.status === 'pending') {
-    card.className = 'statuscard waiting';
-    card.innerHTML =
-      '<div class="big">AWAIT_APPROVAL \u2014 NOT PAID</div>' +
-      '<div>CartPilot checkout par ruka hua ha aur aap ke faisle ka intezar kr raha ha. ' +
-      'Abhi tak aik paisa bhi nahi kata.</div>' +
-      '<div class="decide">' +
-      '<button class="approve" onclick="decide(\'' + latest.run + '\',\'approved\')">Approve</button>' +
-      '<button class="reject" onclick="decide(\'' + latest.run + '\',\'rejected\')">Reject</button></div>' +
-      '<div class="small muted" style="margin-top:10px">Approve krne se bhi payment nahi hoti \u2014 ' +
-      'ye sirf aap ka faisla record hota ha.</div>';
-  } else if (latest && latest.status !== 'pending') {
-    card.className = 'statuscard decided';
-    card.innerHTML =
-      '<div class="big">' + (latest.status === 'approved' ? 'APPROVED \u2713' : 'REJECTED') + '</div>' +
-      '<div>Aap ka faisla record ho gaya ha (' + latest.run + '). ' +
-      'Payment phir bhi nahi hui \u2014 CartPilot payment kr hi nahi sakta.</div>';
-  } else {
-    card.className = 'statuscard'; card.innerHTML = '';
-  }
-
-  // Live screen + technical log (unchanged data, friendlier home).
-  $('url').textContent = s.live.url || '';
-  if (s.live.latest_screenshot)
-    $('shot').src = '/' + s.live.latest_screenshot + '?t=' + Date.now();
-  $('log').innerHTML =
-    s.audit_tail.map(l => {
-      const cls = l.verdict === 'denied' || l.verdict === 'blocked' || l.verdict === 'killed'
-        ? 'deny' : (l.verdict === 'finding' ? 'find' : 'ok');
-      return '<div class="' + cls + '">#' + l.seq + ' [' + l.state + '] ' +
-             l.action + ' ' + (l.target || '') + ' - ' + l.result + '</div>';
-    }).join('');
-
-  // Kill switch banner + web-run controls.
-  $('killbanner').style.display = s.kill_engaged ? 'block' : 'none';
-  $('resetBtn').style.display = s.kill_engaged ? '' : 'none';
-  const wr = $('webrun');
-  if (s.web_run) {
-    wr.style.display = 'block'; $('nowebrun').style.display = 'none';
-    const rs = s.run_status || {};
-    const btn = $('runBtn');
-    btn.disabled = !!rs.running;
-    btn.textContent = rs.running ? 'Run chal raha ha...' : 'Run demo';
-    const msg = $('runMsg');
-    if (rs.error) msg.textContent = 'Aakhri run me masla aya: ' + rs.error;
-    else if (rs.running) msg.textContent = 'Demo chal raha ha \u2014 neeche chat me live dekhen.';
-    else if (rs.outcome) msg.textContent = (rs.run || '') + ' \u2014 ' + rs.outcome +
-      (rs.detail ? ' \u2014 ' + rs.detail : '');
-  } else {
-    wr.style.display = 'none'; $('nowebrun').style.display = 'block';
+  const now = Date.now();
+  if (now - lastHistoryLoad > 5000) {
+    lastHistoryLoad = now;
+    loadHistory().then(() => {
+      if (['history', 'completed', 'pending', 'cancelled'].includes(view))
+        renderList(view);
+    });
   }
 }
-
+let lastHistoryLoad = 0;
 async function refresh() {
   try {
-    const r = await fetch('/api/state'); render(await r.json());
-  } catch (e) { /* page stays up between runs */ }
+    const r = await fetch('/api/state');
+    render(await r.json());
+  } catch (e) { /* page stays up between polls */ }
 }
 async function decide(run, decision) {
-  await fetch('/approvals/' + run + '/' + decision, { method: 'POST' }); refresh();
+  try {
+    const r = await fetch('/approvals/' + run + '/' + decision,
+                          { method: 'POST' });
+    const j = await r.json();
+    if (decision === 'approved' && j.completion_started)
+      bubble('Approval recorded. Completing the order on the sandbox ' +
+             'store now — watch the card below for the store\u2019s own ' +
+             'confirmation.');
+    else if (decision === 'approved' && j.completion_note)
+      bubble('Approval recorded, but completion did not start: ' +
+             j.completion_note, 'warn');
+  } catch (e) { /* refresh shows the recorded state */ }
+  refresh();
 }
 $('kill').onclick = async () => {
-  await fetch('/kill', { method: 'POST' }); refresh();
-};
-$('runBtn').onclick = async () => {
-  const msg = $('runMsg');
-  try {
-    const r = await fetch('/api/run', { method: 'POST' });
-    const j = await r.json();
-    if (r.status === 202) msg.textContent = 'Demo shuru \u2014 neeche chat me live dekhen.';
-    else msg.textContent = j.error || ('run refused: ' + r.status);
-  } catch (e) { msg.textContent = 'Server se rabta nahi ho saka.'; }
+  await fetch('/kill', { method: 'POST' });
+  bubble('Stop Agent pressed — the kill switch is engaged. The agent ' +
+         'halts at its next step (usually instantly).', 'err');
   refresh();
 };
 $('resetBtn').onclick = async () => {
   await fetch('/api/reset-kill', { method: 'POST' }); refresh();
 };
+$('attachBtn').onclick = () => {
+  $('imgNote').classList.toggle('show');
+  setTimeout(() => $('imgNote').classList.remove('show'), 9000);
+};
+async function submitList() {
+  const text = $('listInput').value.trim();
+  if (!text) {
+    bubble('Write your shopping list first — for example: ' +
+           '"20 USB-C cable 2m, 10 HDMI cable 2m". Quantities are ' +
+           'required for each item.', 'warn');
+    return;
+  }
+  bubble(text, 'user');
+  $('listInput').value = '';
+  try {
+    const r = await fetch('/api/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ list_text: text }) });
+    const j = await r.json();
+    if (r.status === 202) {
+      bubble('List accepted. Shopping now — every step below is a real ' +
+             'action the agent takes.');
+    } else if (r.status === 400 && j.errors) {
+      bubble('I could not read that list:\n• ' + j.errors.join('\n• ') +
+             '\nFix those lines and send again — I never guess quantities.',
+             'err');
+    } else {
+      bubble('Could not start: ' + (j.error || ('HTTP ' + r.status)), 'err');
+    }
+  } catch (e) {
+    bubble('Could not reach the server.', 'err');
+  }
+  refresh();
+}
+$('runBtn').onclick = submitList;
+$('listInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submitList();
+});
+
+// Greeting (empty state) — shown once, before any run.
+bubble('Hi! I\u2019m CartPilot, your AI shopping agent. Write a shopping ' +
+       'list below — with a quantity for each item — and press ' +
+       'Run Shopping. I\u2019ll visit the sandbox supplier stores, compare ' +
+       'the whole basket on total cost, fill the winner\u2019s cart, verify ' +
+       'it, and stop at checkout for your approval.');
+const chips = document.createElement('div');
+chips.className = 'chips';
+[['20 USB-C cable 2m, 10 HDMI cable 2m'],
+ ['Order 20 USB-C cable 2m'],
+ ['15 USB hub 4-port, 5 ethernet cable 5m']].forEach(([t]) => {
+  const b = document.createElement('button');
+  b.className = 'chip'; b.textContent = t;
+  b.onclick = () => { $('listInput').value = t; $('listInput').focus(); };
+  chips.appendChild(b);
+});
+$('chat').appendChild(chips);
+
 // Live updates via Server-Sent Events; polling is only a fallback.
 let streaming = false;
 try {
