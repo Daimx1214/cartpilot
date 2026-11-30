@@ -305,6 +305,13 @@
                color: var(--bad); border-radius: 9px; padding: 4px 10px;
                font-size: 12.5px; font-weight: 700; cursor: pointer;
                margin-left: auto; flex: 0 0 auto; }
+  .nameinput { background: var(--surface); border: 1px solid var(--border);
+               color: var(--ink); border-radius: 9px; padding: 7px 10px;
+               font-size: 14px; min-width: 170px; }
+  .savebtn { background: var(--accent); color: var(--on-accent);
+             border: none; border-radius: 9px; padding: 7px 14px;
+             font-size: 13px; font-weight: 700; cursor: pointer;
+             margin-left: 8px; min-height: 36px; }
   .dots span { animation: blink 1.2s infinite; font-weight: 800; }
   .dots span:nth-child(2) { animation-delay: .2s; }
   .dots span:nth-child(3) { animation-delay: .4s; }
@@ -359,6 +366,22 @@
     </div>
   </div>
 </div>
+<div class="authgate" id="onboardGate">
+  <div class="authcard">
+    <div class="logo">C</div>
+    <h2 id="onboardHi">Welcome!</h2>
+    <div class="tag">One quick thing before we start:<br>
+      <b>What name do you want to see on your agent?</b><br>
+      It will sit at the top of your sidebar and sign every message
+      your agent sends you.</div>
+    <label for="agentNameInput">Your agent's name</label>
+    <input id="agentNameInput" type="text" maxlength="40"
+           placeholder="e.g. DaimBot">
+    <div class="autherr" id="onboardErr"></div>
+    <button class="authgo" id="onboardGo">Continue</button>
+    <button class="chip" id="onboardSkip" style="margin-top:10px">Skip — use the default name (CartPilot)</button>
+  </div>
+</div>
 <div class="app">
   <div class="scrim" id="scrim"></div>
 
@@ -366,8 +389,8 @@
     <div class="brand">
       <div class="logo">C</div>
       <div>
-        <div class="name">CartPilot</div>
-        <div class="sub">AI shopping agent</div>
+        <div class="name" id="brandName">CartPilot</div>
+        <div class="sub" id="brandSub">AI shopping agent</div>
       </div>
     </div>
     <button class="newbtn" id="newBtn">＋ New Shopping</button>
@@ -377,6 +400,8 @@
       <button data-view="pending">⏳ Pending Approvals <span class="count" id="cPending">0</span></button>
       <button data-view="cancelled">🚫 Cancelled Orders <span class="count" id="cCancelled">0</span></button>
       <button data-view="activity">📜 Agent Activity</button>
+      <button data-view="browser">🖥 Live Browser</button>
+      <button data-view="profile">👤 Profile</button>
       <button data-view="settings">⚙️ Settings</button>
     </nav>
     <div class="sidehead">Previous sessions</div>
@@ -459,6 +484,11 @@
               <button data-mode="dark">Dark</button>
               <button data-mode="system">System</button>
             </span></span></div>
+          <div class="kv"><span class="k">Your agent's name</span><span class="v">
+            <input class="nameinput" id="setAgentName" type="text" maxlength="40">
+            <button class="savebtn" id="setAgentSave">Save</button>
+            <span class="sub" id="setAgentNote"></span></span></div>
+          <div class="kv"><span class="k">Account</span><span class="v" id="setAccount">—</span></div>
           <div class="kv"><span class="k">Web runs from this page</span><span class="v" id="setWebRun">—</span></div>
           <div class="kv"><span class="k">Kill switch</span><span class="v"><span id="setKill">—</span>
             <button id="setResetBtn" class="reject" style="display:none; min-height:36px; margin-left:10px; padding:4px 12px">Reset</button></span></div>
@@ -477,6 +507,28 @@
           gateway, no real card data, and the completion code refuses every
           non-localhost store. The Stop Agent button halts everything
           immediately.</p>
+        </div>
+      </div>
+      <!-- LIVE BROWSER VIEW -->
+      <div class="col" id="view-browser" style="display:none">
+        <div id="browserSlotFull"></div>
+        <div class="card"><h3>About this browser</h3>
+          <p class="sub">This is your agent's own hosted browser.
+          During a run you watch it shop here live — the real store
+          pages it opens, step by step. Between runs it shows the
+          latest run's replay. Nothing here is staged: every frame
+          is a screenshot the agent's browser actually took.</p></div>
+      </div>
+      <!-- PROFILE VIEW -->
+      <div class="col" id="view-profile" style="display:none">
+        <div class="card"><h3>Profile</h3>
+          <div class="kv"><span class="k">Your name</span><span class="v" id="profName">—</span></div>
+          <div class="kv"><span class="k">Email</span><span class="v" id="profMail">—</span></div>
+          <div class="kv"><span class="k">Your agent's name</span><span class="v" id="profAgent">—</span></div>
+          <div class="kv"><span class="k">Account created</span><span class="v" id="profSince">—</span></div>
+          <p class="sub" style="margin-top:10px">You can change your
+          agent's name any time in Settings.</p>
+          <button class="logoutbtn" id="logoutBtn2" style="margin-left:0">Log out</button>
         </div>
       </div>
     </div>
@@ -522,7 +574,23 @@ function setSession(token, user) {
     $('whoMail').textContent = user.email;
     $('avatarInit').textContent = (user.name || '?').trim()[0].toUpperCase();
     $('logoutBtn').style.display = '';
+    applyAgentName();
   }
+}
+/* The name this user gave their agent (chosen at onboarding,
+   changeable in Settings). The sidebar carries it; the agent
+   signs its messages with it. */
+function agentName() {
+  return (authUser && authUser.agent_name) || 'CartPilot';
+}
+function applyAgentName() {
+  const n = agentName();
+  $('brandName').textContent = n;
+  $('brandSub').textContent = 'your shopping agent';
+  const tw = document.querySelector('#typing .who');
+  if (tw) tw.textContent = n;
+  const ti = document.querySelector('#typing .ic');
+  if (ti) ti.textContent = n.trim()[0].toUpperCase();
 }
 function showAuth(msg) {
   if (msg) { $('authErr').textContent = msg; $('authErr').classList.add('show'); }
@@ -532,6 +600,53 @@ function hideAuth() {
   $('authGate').classList.remove('show');
   $('authErr').classList.remove('show');
 }
+/* ---------------- Onboarding ----------------
+   A brand-new account has no agent name yet (the server leaves it
+   empty until it is chosen). The app does not open until the user
+   answers — or skips, which keeps the default name. Accounts that
+   already have a name (including the demo account) never see this. */
+function needsOnboarding(u) { return !!u && !u.agent_name; }
+function showOnboard() {
+  const first = ((authUser && authUser.name) || '').split(' ')[0];
+  $('onboardHi').textContent = 'Welcome' + (first ? ', ' + first : '') + '!';
+  $('onboardErr').classList.remove('show');
+  $('onboardGate').classList.add('show');
+  setTimeout(() => $('agentNameInput').focus(), 60);
+}
+function hideOnboard() { $('onboardGate').classList.remove('show'); }
+async function submitAgentName(name) {
+  $('onboardGo').disabled = true;
+  try {
+    const r = await api('/api/auth/agent-name', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent_name: name }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      $('onboardErr').textContent = j.error ||
+        'Something went wrong — please try again.';
+      $('onboardErr').classList.add('show');
+      return;
+    }
+    setSession(authToken, j.user);
+    hideOnboard();
+    startApp();
+    bubble('Say hello to ' + agentName() + ' — your shopping agent. ' +
+           'Its hosted browser is open right below: write your list, ' +
+           'press Run Shopping, and watch it shop live.');
+  } catch (e) {
+    $('onboardErr').textContent = 'Can’t reach the server right now — ' +
+      'wait a moment and try again.';
+    $('onboardErr').classList.add('show');
+  } finally {
+    $('onboardGo').disabled = false;
+  }
+}
+$('onboardGo').onclick = () =>
+  submitAgentName($('agentNameInput').value.trim());
+$('onboardSkip').onclick = () => submitAgentName('');
+$('agentNameInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') $('onboardGo').click();
+});
 /* One fetch wrapper for the whole page: attaches the session,
    retries a few times when the server cannot be reached at all
    (a sleeping tunnel answers slowly, not never), and sends the
@@ -613,6 +728,7 @@ $('authGo').onclick = async () => {
     }
     setSession(j.token, j.user);
     hideAuth();
+    if (needsOnboarding(j.user)) { showOnboard(); return; }
     bubble('Welcome' + (authMode === 'signup' ? '' : ' back') + ', ' +
            j.user.name + '! Write your shopping list below — ' +
            'for example "20 USB-C cable 2m, 10 HDMI cable 2m" — ' +
@@ -644,6 +760,29 @@ $('logoutBtn').onclick = () => {
   }
   location.reload();
 };
+$('logoutBtn2').onclick = () => $('logoutBtn').click();
+/* Settings: rename the agent (the same endpoint onboarding uses). */
+$('setAgentSave').onclick = async () => {
+  const name = $('setAgentName').value.trim();
+  $('setAgentNote').textContent = 'Saving…';
+  try {
+    const r = await api('/api/auth/agent-name', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent_name: name }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      $('setAgentNote').textContent = j.error || 'Could not save.';
+      return;
+    }
+    setSession(authToken, j.user);
+    $('setAgentNote').textContent = 'Saved — your agent is now called ' +
+      agentName() + '.';
+    fillAccountViews();
+  } catch (e) {
+    $('setAgentNote').textContent =
+      'Could not reach the server — try again in a moment.';
+  }
+};
 const seen = new Set();
 let chatRun = null;
 let historyCache = [];
@@ -673,16 +812,36 @@ applyTheme(themeMode());
 const TITLES = { chat: 'New Shopping', history: 'Shopping History',
   completed: 'Completed Sandbox Orders', pending: 'Pending Approvals',
   cancelled: 'Cancelled Orders', activity: 'Agent Activity',
-  settings: 'Settings' };
+  browser: 'Live Browser', profile: 'Profile', settings: 'Settings' };
 let view = 'chat';
+function fillAccountViews() {
+  if (!authUser) return;
+  $('setAccount').textContent = authUser.name + ' · ' + authUser.email;
+  if (document.activeElement !== $('setAgentName'))
+    $('setAgentName').value = agentName();
+  $('profName').textContent = authUser.name;
+  $('profMail').textContent = authUser.email;
+  $('profAgent').textContent = agentName();
+  $('profSince').textContent = authUser.created_at
+    ? new Date(authUser.created_at).toLocaleString() : '—';
+}
 function switchView(v) {
   view = v;
   $('view-chat').style.display = v === 'chat' ? '' : 'none';
   $('view-list').style.display =
     ['history', 'completed', 'pending', 'cancelled'].includes(v) ? '' : 'none';
   $('view-activity').style.display = v === 'activity' ? '' : 'none';
+  $('view-browser').style.display = v === 'browser' ? '' : 'none';
+  $('view-profile').style.display = v === 'profile' ? '' : 'none';
   $('view-settings').style.display = v === 'settings' ? '' : 'none';
   $('composer').style.display = v === 'chat' ? '' : 'none';
+  // The Live Browser panel is one live element: it sits in the chat
+  // view normally and moves into its own full page when opened.
+  const panel = $('browserPanel');
+  if (v === 'browser') $('browserSlotFull').appendChild(panel);
+  else if (panel.parentElement !== $('view-chat'))
+    $('view-chat').insertBefore(panel, $('liveCards'));
+  if (v === 'settings' || v === 'profile') fillAccountViews();
   $('viewTitle').textContent = TITLES[v] || 'CartPilot';
   document.querySelectorAll('#nav button').forEach(b =>
     b.classList.toggle('active', b.dataset.view === v));
@@ -714,12 +873,13 @@ function bubble(text, kind, who) {
   wrap.className = 'msg ' + (kind || 'agent');
   const ic = document.createElement('div');
   ic.className = 'ic';
-  ic.textContent = kind === 'user' ? 'You'[0] : 'C';
+  ic.textContent = kind === 'user' ? 'You'[0]
+    : agentName().trim()[0].toUpperCase();
   const body = document.createElement('div');
   body.className = 'body';
   const w = document.createElement('span');
   w.className = 'who';
-  w.textContent = who || (kind === 'user' ? 'You' : 'CartPilot');
+  w.textContent = who || (kind === 'user' ? 'You' : agentName());
   body.appendChild(w);
   body.appendChild(document.createTextNode(text));
   wrap.appendChild(ic); wrap.appendChild(body);
@@ -1363,6 +1523,7 @@ function startApp() {
     const j = await r.json();
     setSession(authToken, j.user);
     hideAuth();
+    if (needsOnboarding(j.user)) { showOnboard(); return; }
     startApp();
   } catch (e) {
     setSession(null, null);

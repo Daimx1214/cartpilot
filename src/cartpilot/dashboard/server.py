@@ -281,6 +281,27 @@ def create_app(root: Path, web_run: bool | None = None,
             return jsonify({"error": "please log in first"}), 401
         return jsonify({"user": dbmod.public_user(user)})
 
+    @app.route("/api/auth/agent-name", methods=["POST"])
+    def agent_name():
+        """Onboarding + settings: the user names their agent. An
+        empty name means the default — that is also what Skip does.
+        (/api/auth/* is exempt from the guard, so like /me this
+        route checks the session itself.)"""
+        user = current_user()
+        if user is None:
+            return jsonify({"error": "please log in first"}), 401
+        body = request.get_json(silent=True) or {}
+        name = str(body.get("agent_name") or "").strip()
+        if len(name) > 40:
+            return jsonify({
+                "error": "That name is too long — 40 characters "
+                         "at most."}), 400
+        if not name:
+            name = dbmod.DEFAULT_AGENT_NAME
+        with db_lock:
+            updated = dbmod.set_agent_name(db_conn, user["id"], name)
+        return jsonify({"user": updated})
+
     def payload(user=None) -> dict:
         # ``user`` may be passed in by the SSE view: its generator
         # keeps running after the request context is gone, so the

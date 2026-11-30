@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     pw_salt TEXT NOT NULL,
     pw_hash TEXT NOT NULL,
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    agent_name TEXT
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
@@ -114,6 +115,16 @@ def _ensure_columns(conn: sqlite3.Connection):
         if cols and "user_id" not in cols:
             conn.execute(
                 f"ALTER TABLE {table} ADD COLUMN user_id INTEGER")
+    # agent_name arrived with the onboarding flow. Existing accounts
+    # (created before it) are given the default name in place, so
+    # nobody who already has an account is stopped by onboarding;
+    # only brand-new signups start with NULL (= not onboarded yet).
+    ucols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+    if ucols and "agent_name" not in ucols:
+        conn.execute("ALTER TABLE users ADD COLUMN agent_name TEXT")
+        conn.execute(
+            "UPDATE users SET agent_name = ? WHERE agent_name IS NULL",
+            (DEFAULT_AGENT_NAME,))
 
 
 def connect(root: Path) -> sqlite3.Connection:
@@ -143,6 +154,10 @@ DEMO_EMAIL = "demo@cartpilot.test"
 DEMO_PASSWORD = "demo1234"
 DEMO_NAME = "Demo Shopper"
 
+# The name a user's agent carries until they pick their own during
+# onboarding. NULL in the column means "not onboarded yet".
+DEFAULT_AGENT_NAME = "CartPilot"
+
 
 def hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
     if salt is None:
@@ -161,7 +176,8 @@ def create_user(conn: sqlite3.Connection, name: str, email: str,
         " VALUES (?, ?, ?, ?, ?)",
         (name, email, salt, pw_hash, time.time()))
     conn.commit()
-    return {"id": cur.lastrowid, "name": name, "email": email}
+    return {"id": cur.lastrowid, "name": name, "email": email,
+            "agent_name": None}
 
 
 def get_user_by_email(conn: sqlite3.Connection, email: str):
@@ -182,7 +198,28 @@ def verify_login(conn: sqlite3.Connection, email: str, password: str):
 
 
 def public_user(row) -> dict:
-    return {"id": row["id"], "name": row["name"], "email": row["email"]}
+    keys = row.keys()
+    created = row["created_at"] if "created_at" in keys else None
+    return {
+        "id": row["id"], "name": row["name"], "email": row["email"],
+        "agent_name": (row["agent_name"]
+                       if "agent_name" in keys else None),
+        "created_at": (
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(created))
+            if created else None),
+    }
+
+
+def set_agent_name(conn: sqlite3.Connection, user_id: int,
+                   agent_name: str) -> dict:
+    """Save the display name the user chose for their agent and
+    return the updated public user."""
+    conn.execute("UPDATE users SET agent_name = ? WHERE id = ?",
+                 (agent_name, user_id))
+    conn.commit()
+    row = conn.execute("SELECT * FROM users WHERE id = ?",
+                       (user_id,)).fetchone()
+    return public_user(row)
 
 
 def create_session(conn: sqlite3.Connection, user_id: int) -> str:
@@ -240,6 +277,11 @@ def ensure_demo_user(conn: sqlite3.Connection) -> dict:
     conn.execute(
         "UPDATE approvals SET user_id = ? WHERE user_id IS NULL",
         (demo_id,))
+    # The demo account always carries the default agent name — it
+    # must never be stopped by the onboarding question.
+    conn.execute(
+        "UPDATE users SET agent_name = ? WHERE id = ?"
+        " AND agent_name IS NULL", (DEFAULT_AGENT_NAME, demo_id))
     conn.commit()
     return {"id": demo_id, "name": DEMO_NAME, "email": DEMO_EMAIL}
 

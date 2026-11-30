@@ -172,6 +172,90 @@ def test_bearer_token_auth_works_without_cookie(app):
     assert bad.status_code == 401
 
 
+def test_new_signup_has_no_agent_name_until_onboarding(app):
+    client = _client(app)
+    resp = _signup(client)
+    assert resp.status_code == 201
+    # NULL agent_name is the "show onboarding" signal.
+    assert resp.get_json()["user"]["agent_name"] is None
+    me = client.get("/api/auth/me").get_json()["user"]
+    assert me["agent_name"] is None
+    assert me["created_at"]  # profile page shows "account created"
+
+
+def test_agent_name_set_skip_default_and_persistence(app):
+    client = _client(app)
+    _signup(client)
+    resp = client.post("/api/auth/agent-name",
+                       json={"agent_name": "DaimBot"})
+    assert resp.status_code == 200
+    assert resp.get_json()["user"]["agent_name"] == "DaimBot"
+    # It survives logout + a fresh login.
+    client.post("/api/auth/logout")
+    client.post("/api/auth/login", json={
+        "email": "ayesha@example.test", "password": "secret1"})
+    assert client.get("/api/auth/me").get_json()["user"][
+        "agent_name"] == "DaimBot"
+    # Renaming works too (Settings uses the same endpoint).
+    resp = client.post("/api/auth/agent-name",
+                       json={"agent_name": "ShopBot"})
+    assert resp.get_json()["user"]["agent_name"] == "ShopBot"
+    # A second account skipping gets the default, independently.
+    other = _client(app)
+    _signup(other, name="Bilal", email="bilal@example.test",
+            password="secret2")
+    resp = other.post("/api/auth/agent-name", json={"agent_name": ""})
+    assert resp.get_json()["user"]["agent_name"] == "CartPilot"
+    # And the first account's name is untouched by the second's.
+    assert client.get("/api/auth/me").get_json()["user"][
+        "agent_name"] == "ShopBot"
+
+
+def test_agent_name_validation_and_login_required(app):
+    client = _client(app)
+    # Anonymous: the route checks the session itself.
+    assert client.post("/api/auth/agent-name",
+                       json={"agent_name": "X"}).status_code == 401
+    _signup(client)
+    too_long = client.post("/api/auth/agent-name",
+                           json={"agent_name": "x" * 41})
+    assert too_long.status_code == 400
+
+
+def test_demo_account_has_default_agent_name(app):
+    client = _client(app)
+    resp = client.post("/api/auth/login", json=DEMO)
+    assert resp.status_code == 200
+    # The demo account must never be stopped by onboarding.
+    assert resp.get_json()["user"]["agent_name"] == "CartPilot"
+
+
+def test_old_database_gets_agent_name_column(root):
+    """A users table created before onboarding gains the column in
+    place, backfilled with the default — no account is dropped."""
+    import sqlite3
+
+    from cartpilot.db import db_path, hash_password
+    path = db_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = sqlite3.connect(path)
+    raw.execute(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " name TEXT NOT NULL, email TEXT NOT NULL UNIQUE COLLATE"
+        " NOCASE, pw_salt TEXT NOT NULL, pw_hash TEXT NOT NULL,"
+        " created_at REAL NOT NULL)")
+    salt, digest = hash_password("secret1")
+    raw.execute(
+        "INSERT INTO users(name, email, pw_salt, pw_hash, created_at)"
+        " VALUES ('Old Timer', 'old@example.test', ?, ?, 1700000000)",
+        (salt, digest))
+    raw.commit()
+    raw.close()
+    conn = dbmod.connect(root)
+    row = dbmod.get_user_by_email(conn, "old@example.test")
+    assert dbmod.public_user(row)["agent_name"] == "CartPilot"
+
+
 def test_run_ownership_stamped_on_finish(root):
     """A run started by an account belongs to that account."""
     from cartpilot.webrun import DemoRunner
