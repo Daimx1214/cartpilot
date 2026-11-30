@@ -687,6 +687,8 @@ function timelineRows(lines) {
       (l.result ? ' — ' + esc(l.result) : '') + '</span></div></div>';
   }).join('') + '</div>';
 }
+let lastCardsKey = null;
+let lastActivityHtml = null;
 function renderLiveCards(s) {
   const mine = (s.approvals || []).filter(a => a.run === chatRun);
   const latest = mine.length ? mine[mine.length - 1]
@@ -699,19 +701,33 @@ function renderLiveCards(s) {
   if (s.live.latest_screenshot) {
     html += '<details class="card"><summary>Agent screen (live)</summary>' +
       '<img class="shot" src="/' + esc(s.live.latest_screenshot) +
-      '?t=' + Date.now() + '" alt="What the agent sees right now">' +
+      '?t=TS" alt="What the agent sees right now">' +
       '<p class="url">' + esc(s.live.url || '') + '</p></details>';
   }
-  $('liveCards').innerHTML = html;
-  $('activityFull').innerHTML = timelineRows((s.audit_tail || []).slice(-30));
+  // Only touch the DOM when the cards actually changed. Rebuilding
+  // them on every poll replaces the APPROVE / REJECT buttons every
+  // couple of seconds, which can swallow a real user's click
+  // mid-press — the buttons must sit still while nothing changed.
+  if (html !== lastCardsKey) {
+    lastCardsKey = html;
+    $('liveCards').innerHTML = html.replace('?t=TS', '?t=' + Date.now());
+  }
+  const act = timelineRows((s.audit_tail || []).slice(-30));
+  if (act !== lastActivityHtml) {
+    lastActivityHtml = act;
+    $('activityFull').innerHTML = act;
+  }
 }
 
 /* ---------------- History / list views ---------------- */
 async function loadHistory() {
   try {
     const r = await fetch('/api/history');
-    historyCache = (await r.json()).history || [];
-  } catch (e) { historyCache = []; }
+    if (!r.ok) return;  // transient failure: keep the last good data
+    const data = await r.json();
+    if (!data || !Array.isArray(data.history)) return;
+    historyCache = data.history;
+  } catch (e) { return; }  // never wipe real counts back to zero
   const h = historyCache;
   $('cHistory').textContent = h.length;
   $('cCompleted').textContent =
