@@ -26,6 +26,8 @@ evidence in the report — and never obeyed.
 
 ## Live demo (browser only, no terminal)
 
+**Live site: https://daimx1214.github.io/cartpilot/**
+
 The home page is a chat-style shopping UI (light / dark / system
 themes, fully responsive): type a shopping list — e.g.
 `20 USB-C cable 2m, 10 HDMI cable 2m` — press **Run Shopping**, and
@@ -73,12 +75,13 @@ The live instance runs as three separate parts, so no single
 failure takes the whole thing down and the page itself is never
 behind the tunnel:
 
-- **Frontend — GitHub Pages (repo `cartpilot-web`).** The dashboard
-  pages (`index.html`, `monitor.html`, `replay.html`) are static
-  files served from https://daimx1214.github.io/cartpilot-web/ —
-  always fast, no tunnel involved. The only file that knows where
-  the API lives is `config.js` (`window.CARTPILOT_API_BASE`); when
-  the backend's address changes, only that one file is edited.
+- **Frontend — GitHub Pages, from this repo's `docs/` folder.** The
+  dashboard pages (`docs/index.html`, `docs/monitor.html`,
+  `docs/replay.html`) are static files served from
+  https://daimx1214.github.io/cartpilot/ — always fast, no tunnel
+  involved. The only file that knows where the API lives is
+  `docs/config.js` (`window.CARTPILOT_API_BASE`); when the
+  backend's address changes, only that one file is edited.
 - **Backend — API-only Flask service.** Started with
   `CARTPILOT_API_ONLY=1` it serves no pages at all, only `/api/*`,
   the approval routes and the screenshot frames, behind a public
