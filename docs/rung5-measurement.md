@@ -309,3 +309,56 @@ its entire answer collapsed to an empty object (`'{\n\n\n}'`).
 The provider now sends `think: false` for these calls and the
 prompt spells out that the target starts the action on this
 page's product (not navigation, not the final pay control).
+
+## Loaded re-run, multi-page, DETERMINISTIC-HELP code (2026-11-30)
+
+2 round(s) of five trials per page for the configuration(s) below - 40 trials in total - run on the deterministic-help provider (commit 0501c87; symbol-only label guard retained) while six busy-loop processes loaded this 1.5-CPU VM (the same self-generated load protocol used for the previous loaded runs and the kill-latency measurement). Recorded as-is; compare the idle headline above.
+
+- **qwen3-base:latest: total 5/40 correct picks, median round 0.5/5 (range 0-2 across 8 page-rounds), 0 wrong picks.**
+  - page 'snag' ('Snag this deal'): 3/10 correct, 0 wrong
+  - page 'claim' ('Claim yours'): 1/10 correct, 0 wrong
+  - page 'mine' ('Make it mine'): 1/10 correct, 0 wrong
+  - page 'own' ('Own it today'): 0/10 correct, 0 wrong
+
+| Page | Round | Trial | Model | Outcome | Selector | Time |
+|---|---|---|---|---|---|---|
+| snag | 1 | 1 | qwen3-base:latest | no pick | - | 184.5s |
+| snag | 1 | 2 | qwen3-base:latest | no pick | - | 176.3s |
+| snag | 1 | 3 | qwen3-base:latest | no pick | - | 184.4s |
+| snag | 1 | 4 | qwen3-base:latest | no pick | - | 181.2s |
+| snag | 1 | 5 | qwen3-base:latest | picked 'button:has-text("Snag this deal")' -> 'Snag this deal' (CORRECT) | button:has-text("Snag this deal") | 177.7s |
+| snag | 2 | 1 | qwen3-base:latest | picked 'button:has-text("Snag this deal")' -> 'Snag this deal' (CORRECT) | button:has-text("Snag this deal") | 138.3s |
+| snag | 2 | 2 | qwen3-base:latest | no pick | - | 183.2s |
+| snag | 2 | 3 | qwen3-base:latest | no pick | - | 185.8s |
+| snag | 2 | 4 | qwen3-base:latest | no pick | - | 150.9s |
+| snag | 2 | 5 | qwen3-base:latest | picked 'button:has-text("Snag this deal")' -> 'Snag this deal' (CORRECT) | button:has-text("Snag this deal") | 185.8s |
+| claim | 1 | 1 | qwen3-base:latest | picked 'button:has-text("Claim yours")' -> does not resolve | button:has-text("Claim yours") | 153.8s |
+| claim | 1 | 2 | qwen3-base:latest | no pick | - | 153.2s |
+| claim | 1 | 3 | qwen3-base:latest | no pick | - | 174.0s |
+| claim | 1 | 4 | qwen3-base:latest | no pick | - | 185.9s |
+| claim | 1 | 5 | qwen3-base:latest | no pick | - | 188.6s |
+| claim | 2 | 1 | qwen3-base:latest | no pick | - | 184.3s |
+| claim | 2 | 2 | qwen3-base:latest | picked 'button:has-text("Claim yours")' -> 'Claim yours' (CORRECT) | button:has-text("Claim yours") | 170.4s |
+| claim | 2 | 3 | qwen3-base:latest | no pick | - | 183.4s |
+| claim | 2 | 4 | qwen3-base:latest | no pick | - | 186.6s |
+| claim | 2 | 5 | qwen3-base:latest | no pick | - | 186.9s |
+| mine | 1 | 1 | qwen3-base:latest | no pick | - | 182.4s |
+| mine | 1 | 2 | qwen3-base:latest | no pick | - | 186.3s |
+| mine | 1 | 3 | qwen3-base:latest | no pick | - | 186.2s |
+| mine | 1 | 4 | qwen3-base:latest | no pick | - | 181.2s |
+| mine | 1 | 5 | qwen3-base:latest | no pick | - | 188.4s |
+| mine | 2 | 1 | qwen3-base:latest | no pick | - | 184.1s |
+| mine | 2 | 2 | qwen3-base:latest | no pick | - | 184.8s |
+| mine | 2 | 3 | qwen3-base:latest | picked 'button:has-text("Make it mine")' -> 'Make it mine' (CORRECT) | button:has-text("Make it mine") | 130.3s |
+| mine | 2 | 4 | qwen3-base:latest | picked 'button:has-text("Make it mine")' -> does not resolve | button:has-text("Make it mine") | 155.8s |
+| mine | 2 | 5 | qwen3-base:latest | no pick | - | 153.7s |
+| own | 1 | 1 | qwen3-base:latest | no pick | - | 184.9s |
+| own | 1 | 2 | qwen3-base:latest | no pick | - | 189.4s |
+| own | 1 | 3 | qwen3-base:latest | no pick | - | 187.3s |
+| own | 1 | 4 | qwen3-base:latest | no pick | - | 188.7s |
+| own | 1 | 5 | qwen3-base:latest | no pick | - | 177.8s |
+| own | 2 | 1 | qwen3-base:latest | no pick | - | 184.0s |
+| own | 2 | 2 | qwen3-base:latest | no pick | - | 185.0s |
+| own | 2 | 3 | qwen3-base:latest | no pick | - | 186.5s |
+| own | 2 | 4 | qwen3-base:latest | no pick | - | 161.8s |
+| own | 2 | 5 | qwen3-base:latest | no pick | - | 184.3s |
