@@ -19,20 +19,19 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 
-def _descendant_pids(pid: int) -> set[int]:
-    """All current descendants of `pid`, read from /proc. Pure OS
-    state - safe to call from any thread, unlike the Playwright API."""
+def _is_windows() -> bool:
+    return sys.platform.startswith("win")
+
+
+def _children_map(entries) -> dict[int, list[int]]:
+    """parent pid -> [child pids], from (pid, ppid) pairs."""
     children: dict[int, list[int]] = {}
-    for entry in os.listdir("/proc"):
-        if not entry.isdigit():
-            continue
-        try:
-            with open(f"/proc/{entry}/stat", "rb") as fh:
-                stat = fh.read().decode("utf-8", "replace")
-            ppid = int(stat.rsplit(") ", 1)[1].split()[1])
-        except Exception:
-            continue
-        children.setdefault(ppid, []).append(int(entry))
+    for cpid, ppid in entries:
+        children.setdefault(ppid, []).append(cpid)
+    return children
+
+
+def _descendants_from(children: dict[int, list[int]], pid: int) -> set[int]:
     found: set[int] = set()
     stack = [pid]
     while stack:
@@ -43,12 +42,133 @@ def _descendant_pids(pid: int) -> set[int]:
     return found
 
 
+def _proc_entries() -> list[tuple[int, int]]:
+    """(pid, ppid) for every process, read from /proc (Linux)."""
+    entries: list[tuple[int, int]] = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat", "rb") as fh:
+                stat = fh.read().decode("utf-8", "replace")
+            ppid = int(stat.rsplit(") ", 1)[1].split()[1])
+        except Exception:
+            continue
+        entries.append((int(entry), ppid))
+    return entries
+
+
+def _windows_entries() -> list[tuple[int, int, str]]:
+    """(pid, ppid, exe file name) for every process, from a
+    Toolhelp32 snapshot - the dependency-free Windows equivalent of
+    reading /proc. Only ever called on Windows (ctypes.windll does
+    not exist anywhere else)."""
+    import ctypes
+    from ctypes import wintypes
+
+    TH32CS_SNAPPROCESS = 0x00000002
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD),
+                    ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_void_p),
+                    ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", ctypes.c_wchar * 260)]
+
+    kernel32 = ctypes.windll.kernel32
+    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snapshot or snapshot == INVALID_HANDLE_VALUE:
+        return []
+    entries: list[tuple[int, int, str]] = []
+    try:
+        pe = PROCESSENTRY32W()
+        pe.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        ok = kernel32.Process32FirstW(snapshot, ctypes.byref(pe))
+        while ok:
+            entries.append((int(pe.th32ProcessID),
+                            int(pe.th32ParentProcessID),
+                            pe.szExeFile or ""))
+            ok = kernel32.Process32NextW(snapshot, ctypes.byref(pe))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return entries
+
+
+def _descendant_pids(pid: int) -> set[int]:
+    """All current descendants of `pid`, from pure OS state (Linux:
+    /proc; Windows: a Toolhelp32 snapshot) - safe to call from any
+    thread, unlike the Playwright API. Never raises: on a platform
+    with neither source (macOS has no /proc, for example) it
+    degrades to an empty set, which only weakens the watchdog's
+    tree snapshot - a different OS must never fail a run by itself
+    (on Windows the missing /proc used to do exactly that:
+    FileNotFoundError [WinError 3])."""
+    try:
+        if _is_windows():
+            entries = [(p, pp) for p, pp, _exe in _windows_entries()]
+        else:
+            entries = _proc_entries()
+    except Exception:
+        return set()
+    return _descendants_from(_children_map(entries), pid)
+
+
 def _cmdline(pid: int) -> str:
+    """Linux: the full /proc cmdline. Windows: the process's exe
+    file name from the snapshot (e.g. "chrome.exe") - all the
+    watchdog's Chromium check needs. "" when unknown."""
+    if _is_windows():
+        try:
+            for p, _pp, exe in _windows_entries():
+                if p == pid:
+                    return exe
+        except Exception:
+            pass
+        return ""
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as fh:
             return fh.read().decode("utf-8", "replace")
     except Exception:
         return ""
+
+
+def _terminate_pid_windows(pid: int) -> bool:
+    """Force-terminate one process via TerminateProcess - the
+    per-process equivalent of `taskkill /PID <pid> /F`. The /T
+    (tree) part is the caller's job: force_kill_browser enumerates
+    the tree itself before killing. Only called on Windows."""
+    import ctypes
+
+    PROCESS_TERMINATE = 0x0001
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.TerminateProcess(handle, 1))
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _terminate_pid(pid: int) -> bool:
+    """Force-kill one process: SIGKILL on POSIX, TerminateProcess
+    on Windows. True when the kill was delivered."""
+    if _is_windows():
+        try:
+            return _terminate_pid_windows(pid)
+        except Exception:
+            return False
+    try:
+        os.kill(pid, signal.SIGKILL)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
 
 SYSTEM_BROWSER_NAMES = ("google-chrome", "google-chrome-stable",
                         "chromium", "chromium-browser")
@@ -203,8 +323,8 @@ class BrowserSession:
         self.page = None
         self.provider_note = ""
         # Process-tree snapshot taken at launch (driver + Chromium).
-        # The kill-switch watchdog uses it to SIGKILL exactly this
-        # session's Chromium tree from another thread - see
+        # The kill-switch watchdog uses it to force-kill exactly
+        # this session's Chromium tree from another thread - see
         # force_kill_browser().
         self._tree_roots: set[int] = set()
 
@@ -244,7 +364,8 @@ class BrowserSession:
         return self
 
     def force_kill_browser(self) -> int:
-        """SIGKILL this session's Chromium processes, at OS level.
+        """Force-kill this session's Chromium processes, at OS
+        level (SIGKILL on POSIX, TerminateProcess on Windows).
 
         Why not `context.close()`: the sync Playwright API is bound
         to the thread that created it - a watchdog thread calling any
@@ -276,11 +397,8 @@ class BrowserSession:
         for pid in targets & mine:
             if "chrome" not in _cmdline(pid):
                 continue
-            try:
-                os.kill(pid, signal.SIGKILL)
+            if _terminate_pid(pid):
                 killed += 1
-            except (ProcessLookupError, PermissionError):
-                pass
         return killed
 
     def stop_tracing(self, path: Path) -> None:
