@@ -270,7 +270,7 @@ def cmd_serve(args) -> int:
     from .dashboard.server import serve
     print(f"dashboard: http://127.0.0.1:{args.port}/  "
           f"replay: http://127.0.0.1:{args.port}/replay")
-    serve(root, port=args.port)
+    serve(root, port=args.port, host=args.host)
     return 0
 
 
@@ -431,6 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=cmd_schedule)
     p = sub.add_parser("shops"); p.set_defaults(fn=cmd_shops)
     p = sub.add_parser("serve"); p.add_argument("--port", type=int, default=8200)
+    p.add_argument("--host", default="127.0.0.1")
     p.set_defaults(fn=cmd_serve)
     p = sub.add_parser("doctor"); p.set_defaults(fn=cmd_doctor)
     p = sub.add_parser("audit"); p.add_argument("--verify", action="store_true")

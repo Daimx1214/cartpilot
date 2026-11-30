@@ -1,0 +1,131 @@
+"""Web-triggered sandbox demo runs (the dashboard "Run demo" button).
+
+This module exists so the deployed demo instance can be driven from a
+browser alone - no terminal. It is deliberately narrow:
+
+- The ONLY job the web can start is the sandbox demo, ``job.yml``. The
+  job path is fixed in code; it is never a request parameter, so no
+  caller can point the web runner at ``job-pricewatch.yml``,
+  ``job-real.yml`` or any other file.
+- Before a run starts, the loaded job is re-checked in code: every
+  supplier ``base_url`` must point at localhost and
+  ``safety.allow_domains`` must be localhost-only. A real-shop job is
+  refused even if its file is swapped onto disk under the demo's name.
+- Whether the web run exists at all is an operator decision:
+  ``CARTPILOT_WEB_RUN=1`` in the environment (the deployed instance
+  sets it; a plain local ``cartpilot serve`` does not get a Run
+  button). The dashboard enforces the same flag server-side.
+
+The run itself is exactly the CLI's ``demo`` path - sandbox shops up,
+one ``Controller`` run, shops down - executed on a background thread so
+the dashboard stays responsive and its SSE stream can show the run
+live. Nothing about the run's own semantics changes: the kill switch
+still refuses a start while STOP is present, and this module never
+clears a STOP file (reset stays an explicit operator action, exposed
+in the dashboard as its own button, mirroring ``cartpilot reset``).
+"""
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+# sandbox_shops lives at the repo root, not inside the package - the
+# same sys.path shim the CLI applies.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def web_run_enabled() -> bool:
+    return os.environ.get("CARTPILOT_WEB_RUN", "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def assert_sandbox_job(job) -> None:
+    """Refuse any job that is not the localhost sandbox demo."""
+    for sup in job.suppliers:
+        host = urlparse(sup.base_url).hostname or ""
+        if host not in LOCAL_HOSTS:
+            raise ValueError(
+                f"web runs are sandbox-only: supplier {sup.name!r} "
+                f"points at {sup.base_url!r}, not localhost")
+    domains = {str(d).lower() for d in (job.safety.allow_domains or [])}
+    if not domains or not domains <= LOCAL_HOSTS:
+        raise ValueError(
+            "web runs are sandbox-only: safety.allow_domains must be "
+            f"localhost-only, got {sorted(domains)}")
+
+
+def run_sandbox_demo(root: Path) -> dict:
+    """The CLI demo path, minus the printing: shops up, run, shops down."""
+    from .config import load_dotenv, load_job
+    from .controller import Controller
+
+    root = Path(root)
+    if not (root / ".env").exists() and (root / ".env.example").exists():
+        (root / ".env").write_text((root / ".env.example").read_text())
+    load_dotenv(root)
+
+    job = load_job(root / "job.yml")
+    assert_sandbox_job(job)
+
+    from sandbox_shops.run_shops import start_shops, stop_shops, wait_ready
+    servers = start_shops()
+    try:
+        if not wait_ready():
+            raise RuntimeError("sandbox shops did not come up on 8101-8103")
+        return Controller(root, job, force=True, headless=True).run()
+    finally:
+        stop_shops(servers)
+
+
+class DemoRunner:
+    """Runs the sandbox demo on a background thread, at most one at a
+    time, and keeps the last run's status for the dashboard."""
+
+    def __init__(self, root: Path, run_fn=None):
+        self.root = Path(root)
+        self._run_fn = run_fn or run_sandbox_demo
+        self._lock = threading.Lock()
+        self._status = {
+            "running": False, "run": None, "outcome": None,
+            "detail": None, "error": None,
+            "started_at": None, "finished_at": None,
+        }
+
+    def status(self) -> dict:
+        with self._lock:
+            return dict(self._status)
+
+    def start(self) -> bool:
+        """True if a run was started, False if one is already going."""
+        with self._lock:
+            if self._status["running"]:
+                return False
+            self._status = {
+                "running": True, "run": None, "outcome": None,
+                "detail": None, "error": None,
+                "started_at": time.time(), "finished_at": None,
+            }
+        threading.Thread(target=self._work, daemon=True,
+                         name="cartpilot-web-run").start()
+        return True
+
+    def _work(self) -> None:
+        try:
+            result = self._run_fn(self.root)
+            update = {
+                "run": result.get("run"),
+                "outcome": result.get("outcome"),
+                "detail": result.get("detail") or result.get("reason"),
+            }
+        except Exception as exc:  # surfaced in the UI, never swallowed
+            update = {"error": f"{type(exc).__name__}: {exc}"}
+        with self._lock:
+            self._status.update(update)
+            self._status["running"] = False
+            self._status["finished_at"] = time.time()

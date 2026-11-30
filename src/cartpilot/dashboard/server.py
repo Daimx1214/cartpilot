@@ -24,6 +24,7 @@ from flask import Flask, Response, jsonify, send_file
 from ..report.report import decide_approval
 from ..safety.audit import AuditLog
 from ..safety.killswitch import KillSwitch
+from ..webrun import DemoRunner, web_run_enabled
 
 HERE = Path(__file__).resolve().parent
 _RUN_ID = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -68,9 +69,23 @@ def _state_payload(root: Path) -> dict:
             "audit_tail": _audit_lines(root)[-30:]}
 
 
-def create_app(root: Path) -> Flask:
+def create_app(root: Path, web_run: bool | None = None,
+               runner: DemoRunner | None = None) -> Flask:
     root = Path(root)
+    if web_run is None:
+        web_run = web_run_enabled()
+    if runner is None:
+        runner = DemoRunner(root)
     app = Flask(__name__)
+    app.config["WEB_RUN"] = web_run
+    app.config["RUNNER"] = runner
+
+    def payload() -> dict:
+        data = _state_payload(root)
+        data["web_run"] = web_run
+        data["kill_engaged"] = KillSwitch(root).engaged()
+        data["run_status"] = runner.status() if web_run else None
+        return data
 
     @app.route("/")
     def index():
@@ -82,23 +97,53 @@ def create_app(root: Path) -> Flask:
 
     @app.route("/api/state")
     def state():
-        return jsonify(_state_payload(root))
+        return jsonify(payload())
 
     @app.route("/api/stream")
     def stream():
         def events():
             last = None
             while True:
-                payload = json.dumps(_state_payload(root))
-                if payload != last:
-                    last = payload
-                    yield f"data: {payload}\n\n"
+                body = json.dumps(payload())
+                if body != last:
+                    last = body
+                    yield f"data: {body}\n\n"
                 else:
                     yield ": keep-alive\n\n"
                 time.sleep(1.0)
         return Response(events(), mimetype="text/event-stream",
                         headers={"Cache-Control": "no-cache",
                                  "X-Accel-Buffering": "no"})
+
+    @app.route("/api/run", methods=["POST"])
+    def run_demo():
+        # Sandbox demo only - the runner's job path is fixed in code
+        # (see cartpilot.webrun); there is no job parameter to abuse.
+        if not web_run:
+            return jsonify({"error": "web runs are disabled on this "
+                                     "instance"}), 403
+        if not runner.start():
+            return jsonify({"error": "a run is already in progress",
+                            "run_status": runner.status()}), 409
+        return jsonify({"started": True,
+                        "run_status": runner.status()}), 202
+
+    @app.route("/api/run/status")
+    def run_status():
+        if not web_run:
+            return jsonify({"error": "web runs are disabled on this "
+                                     "instance"}), 403
+        return jsonify(runner.status())
+
+    @app.route("/api/reset-kill", methods=["POST"])
+    def reset_kill():
+        # The web counterpart of `cartpilot reset`: an explicit
+        # operator action. A run never clears a STOP file itself.
+        if not web_run:
+            return jsonify({"error": "web runs are disabled on this "
+                                     "instance"}), 403
+        KillSwitch(root).clear()
+        return jsonify({"cleared": True})
 
     @app.route("/api/runs")
     def runs():
@@ -143,5 +188,5 @@ def create_app(root: Path) -> Flask:
     return app
 
 
-def serve(root: Path, port: int = 8200) -> None:
-    create_app(root).run(host="127.0.0.1", port=port, threaded=True)
+def serve(root: Path, port: int = 8200, host: str = "127.0.0.1") -> None:
+    create_app(root).run(host=host, port=port, threaded=True)

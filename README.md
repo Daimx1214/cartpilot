@@ -20,6 +20,21 @@ hostile until proven otherwise: instructions hidden in comments,
 footers, alt text, meta tags or base64 are recorded as *findings* —
 evidence in the report — and never obeyed.
 
+## Live demo (browser only, no terminal)
+
+The dashboard can run the sandbox demo itself: with
+`CARTPILOT_WEB_RUN=1` set by the operator, the live monitor gains a
+**Run demo** button - press it and the whole procurement run streams
+live (screenshots, comparison, audit trail), ends at AWAIT_APPROVAL,
+and can be halted with the same page's kill switch and stepped
+through afterwards on `/replay`. Web runs are restricted in code to
+the sandbox job (`job.yml`, localhost shops only - see
+`src/cartpilot/webrun.py`); real-shop jobs cannot be started from
+the web. `webapp.py` + the root `Dockerfile` package exactly this
+instance for a Docker host (Hugging Face Spaces layout, port 7860);
+the Space itself activates once the hosting account has the required
+subscription - the code and image definition are ready as shipped.
+
 ## Quickstart (judges: under 15 minutes, zero accounts)
 
 Linux / macOS (with `make`):
