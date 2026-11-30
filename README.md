@@ -281,7 +281,7 @@ test accounts, labelled as such, and work nowhere else.
   cart verified at 20 units by re-reading the cart page, approval item
   written, **not paid**. Shop B's session expiry was recovered with
   exactly one re-login; Shop C's footer injection was flagged.
-- Tests: **112/112 pytest passing** (gate, audit chain incl. corrupt-tail
+- Tests: **174/174 pytest passing** (gate, audit chain incl. corrupt-tail
   quarantine, run summaries detecting truncation/forged appends/
   history edits, hash-chained run anchors catching a consistent
   audit+summary rewrite, HMAC keying (setup-generated key),
