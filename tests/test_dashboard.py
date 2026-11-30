@@ -61,8 +61,8 @@ def test_home_is_friendly_chat_page(client):
     # available instead of pretending to read photos.
     assert b"Image recognition is not available" in body
     # The technical surfaces stay one tap away, not deleted.
-    assert b'href="/monitor"' in body
-    assert b'href="/replay"' in body
+    assert b'href="monitor"' in body
+    assert b'href="replay"' in body
 
 
 def test_monitor_keeps_original_technical_page(client):
@@ -70,7 +70,7 @@ def test_monitor_keeps_original_technical_page(client):
     assert resp.status_code == 200
     assert b"Live Monitor" in resp.data
     assert b"Action stream" in resp.data
-    assert b'href="/"' in resp.data
+    assert b'href="./"' in resp.data
 
 
 def test_sse_stream_content_type_and_first_event(client):

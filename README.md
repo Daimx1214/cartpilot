@@ -57,6 +57,40 @@ the original engineer-facing live view. `webapp.py` + the root
 activates once the hosting account has the required subscription -
 the code and image definition are ready as shipped.
 
+## Split deployment (frontend / backend / database as separate parts)
+
+The live instance runs as three separate parts, so no single
+failure takes the whole thing down and the page itself is never
+behind the tunnel:
+
+- **Frontend — GitHub Pages (repo `cartpilot-web`).** The dashboard
+  pages (`index.html`, `monitor.html`, `replay.html`) are static
+  files served from https://daimx1214.github.io/cartpilot-web/ —
+  always fast, no tunnel involved. The only file that knows where
+  the API lives is `config.js` (`window.CARTPILOT_API_BASE`); when
+  the backend's address changes, only that one file is edited.
+- **Backend — API-only Flask service.** Started with
+  `CARTPILOT_API_ONLY=1` it serves no pages at all, only `/api/*`,
+  the approval routes and the screenshot frames, behind a public
+  tunnel. CORS is an explicit allowlist
+  (`CARTPILOT_CORS_ORIGINS=https://daimx1214.github.io`) — any other
+  origin gets no CORS headers, never a wildcard. The browser
+  automation (Chromium + the sandbox shops) only runs free on this
+  host, so the backend stays here; the tunnel now carries only
+  small JSON + frame images, and the UI's polling fallback covers
+  tunnel hiccups.
+- **Database — the app's own data store, behind the backend only.**
+  Runs, approvals, orders, events and settings live in the SQLite
+  database (`state/cartpilot.db`, schema in `src/cartpilot/db.py`);
+  the frontend never touches it directly — every read goes through
+  the API. The hash-chained audit JSONL stays the tamper-evident
+  safety record and is not part of the database. A hosted libSQL
+  (Turso) move was prepared for but is **not** done: Turso account
+  creation requires an interactive browser GitHub login
+  (`turso auth login`), which is a one-minute step only the account
+  owner can do; until then the database honestly remains SQLite on
+  the backend host — no claim otherwise is made anywhere.
+
 ## Sandbox completion
 
 Approving a run records the decision — and, for sandbox runs,
@@ -281,7 +315,7 @@ test accounts, labelled as such, and work nowhere else.
   cart verified at 20 units by re-reading the cart page, approval item
   written, **not paid**. Shop B's session expiry was recovered with
   exactly one re-login; Shop C's footer injection was flagged.
-- Tests: **174/174 pytest passing** (gate, audit chain incl. corrupt-tail
+- Tests: **179/179 pytest passing** (gate, audit chain incl. corrupt-tail
   quarantine, run summaries detecting truncation/forged appends/
   history edits, hash-chained run anchors catching a consistent
   audit+summary rewrite, HMAC keying (setup-generated key),

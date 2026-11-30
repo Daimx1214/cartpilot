@@ -144,7 +144,7 @@ def test_index_has_run_controls(web_root):
     body = create_app(web_root, web_run=True).test_client().get("/").data
     assert b'id="runBtn"' in body
     assert b"/api/run" in body
-    assert b'href="/replay"' in body
+    assert b'href="replay"' in body
 
 
 # -- typed shopping lists (master prompt chat workflow) --------------------
