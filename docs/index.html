@@ -358,12 +358,6 @@
            placeholder="At least 6 characters">
     <div class="autherr" id="authErr"></div>
     <button class="authgo" id="authGo">Log in</button>
-    <div class="demobox"><b>Just looking?</b> Use the demo account — it
-      already has shopping history:<br>
-      Email: <code>demo@cartpilot.test</code><br>
-      Password: <code>demo1234</code>
-      <button class="chip" id="demoFill" style="margin-top:8px">Fill these in for me</button>
-    </div>
   </div>
 </div>
 <div class="authgate" id="onboardGate">
@@ -697,12 +691,6 @@ function setAuthMode(mode) {
 }
 $('tabLogin').onclick = () => setAuthMode('login');
 $('tabSignup').onclick = () => setAuthMode('signup');
-$('demoFill').onclick = () => {
-  setAuthMode('login');
-  $('authEmail').value = 'demo@cartpilot.test';
-  $('authPass').value = 'demo1234';
-  $('authGo').focus();
-};
 $('authGo').onclick = async () => {
   const email = $('authEmail').value.trim();
   const password = $('authPass').value;
