@@ -35,16 +35,18 @@
     <p class="meta" id="meta">Pick a step.</p>
   </section>
 </main>
+<script src="config.js"></script>
 <script>
+const API = window.CARTPILOT_API_BASE || '';
 let lines = [], idx = 0, timer = null;
 async function loadRuns() {
-  const r = await fetch('/api/runs'); const runs = await r.json();
+  const r = await fetch(API + '/api/runs'); const runs = await r.json();
   const sel = document.getElementById('runs');
   sel.innerHTML = runs.map(x => `<option>${x}</option>`).join('');
   if (runs.length) loadRun(runs[runs.length - 1]);
 }
 async function loadRun(run) {
-  const r = await fetch('/api/replay/' + run); lines = await r.json();
+  const r = await fetch(API + '/api/replay/' + run); lines = await r.json();
   idx = 0;
   document.getElementById('steps').innerHTML = lines.map((l, i) =>
     `<div class="step" data-i="${i}" onclick="show(${i})">#${l.seq} [${l.state}] ${l.action} ${l.target || ''} - ${l.result}</div>`).join('');
@@ -53,7 +55,7 @@ async function loadRun(run) {
 function show(i) {
   idx = i; const l = lines[i];
   document.querySelectorAll('.step').forEach((el, j) => el.classList.toggle('active', j === i));
-  if (l.screenshot) document.getElementById('shot').src = '/' + l.screenshot;
+  if (l.screenshot) document.getElementById('shot').src = API + '/' + l.screenshot;
   document.getElementById('meta').textContent =
     `${l.ts} - ${l.url} - verdict: ${l.verdict}` + (l.rung ? ` - locator rung ${l.rung}` : '');
 }

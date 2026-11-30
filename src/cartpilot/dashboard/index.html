@@ -315,8 +315,8 @@
         <button data-mode="system">System</button>
       </div>
       <div class="sidelinks">
-        <a href="/monitor">Technical monitor</a>
-        <a href="/replay">Replay</a>
+        <a href="monitor">Technical monitor</a>
+        <a href="replay">Replay</a>
       </div>
       <div class="profile">
         <div class="avatar">D</div>
@@ -417,7 +417,9 @@
     </div>
   </main>
 </div>
+<script src="config.js"></script>
 <script>
+const API = window.CARTPILOT_API_BASE || '';
 const $ = id => document.getElementById(id);
 const seen = new Set();
 let chatRun = null;
@@ -733,7 +735,7 @@ const replayCache = {};
 async function loadReplayShots(run) {
   if (replayCache[run]) return replayCache[run];
   try {
-    const r = await fetch('/api/replay/' + run);
+    const r = await fetch(API + '/api/replay/' + run);
     const lines = await r.json();
     const shots = [];
     (lines || []).forEach(l => { if (l.screenshot) shots.push(l.screenshot); });
@@ -758,7 +760,7 @@ function renderBrowserPanel(s) {
       '<p class="sub">' + esc(stepText) +
       (live.url ? ' · ' + esc(live.url) : '') + '</p>';
     html += shot
-      ? '<img class="shot" src="/' + esc(shot) + '?t=' +
+      ? '<img class="shot" src="' + API + '/' + esc(shot) + '?t=' +
         encodeURIComponent(live.updated || shot) +
         '" alt="The agent\u2019s browser, live">'
       : '<p class="sub">The browser is starting…</p>';
@@ -773,10 +775,10 @@ function renderBrowserPanel(s) {
       html += '<p class="sub">Loading this run\u2019s step screenshots…</p>';
     } else if (shots.length) {
       html += '<div class="filmstrip">' + shots.map(p =>
-        '<img src="/' + esc(p) + '" alt="step screenshot">').join('') +
+        '<img src="' + API + '/' + esc(p) + '" alt="step screenshot">').join('') +
         '</div><p class="sub">Every frame is a screenshot the agent\u2019s ' +
         'own browser took during this run. ' +
-        '<a href="/replay">Open the full replay</a></p>';
+        '<a href="replay">Open the full replay</a></p>';
     } else {
       html += '<p class="sub">No screenshots were recorded for this run.</p>';
     }
@@ -796,7 +798,7 @@ function renderBrowserPanel(s) {
 /* ---------------- History / list views ---------------- */
 async function loadHistory() {
   try {
-    const r = await fetch('/api/history');
+    const r = await fetch(API + '/api/history');
     if (!r.ok) return;  // transient failure: keep the last good data
     const data = await r.json();
     if (!data || !Array.isArray(data.history)) return;
@@ -942,13 +944,13 @@ function render(s) {
 let lastHistoryLoad = 0;
 async function refresh() {
   try {
-    const r = await fetch('/api/state');
+    const r = await fetch(API + '/api/state');
     noteData(await r.json());
   } catch (e) { /* page stays up between polls */ }
 }
 async function decide(run, decision) {
   try {
-    const r = await fetch('/approvals/' + run + '/' + decision,
+    const r = await fetch(API + '/approvals/' + run + '/' + decision,
                           { method: 'POST' });
     const j = await r.json();
     if (decision === 'approved' && j.completion_started)
@@ -963,16 +965,16 @@ async function decide(run, decision) {
   refresh();
 }
 $('kill').onclick = async () => {
-  await fetch('/kill', { method: 'POST' });
+  await fetch(API + '/kill', { method: 'POST' });
   bubble('Stop Agent pressed — the kill switch is engaged. The agent ' +
          'halts at its next step (usually instantly).', 'err');
   refresh();
 };
 $('resetBtn').onclick = async () => {
-  await fetch('/api/reset-kill', { method: 'POST' }); refresh();
+  await fetch(API + '/api/reset-kill', { method: 'POST' }); refresh();
 };
 $('setResetBtn').onclick = async () => {
-  await fetch('/api/reset-kill', { method: 'POST' }); refresh();
+  await fetch(API + '/api/reset-kill', { method: 'POST' }); refresh();
 };
 $('attachBtn').onclick = () => {
   $('imgNote').classList.toggle('show');
@@ -989,7 +991,7 @@ async function submitList() {
   bubble(text, 'user');
   $('listInput').value = '';
   try {
-    const r = await fetch('/api/run', {
+    const r = await fetch(API + '/api/run', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ list_text: text }) });
     const j = await r.json();
@@ -1050,7 +1052,7 @@ function startPolling() {
   refresh();
 }
 try {
-  const es = new EventSource('/api/stream');
+  const es = new EventSource(API + '/api/stream');
   es.onmessage = e => {
     try { noteData(JSON.parse(e.data)); } catch (err) {}
   };

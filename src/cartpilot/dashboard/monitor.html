@@ -55,8 +55,8 @@
     <button class="reset" id="resetBtn" style="display:none">Reset kill switch</button>
     <span class="runmsg" id="runMsg"></span>
   </span>
-  <a href="/" style="margin-left:auto">Friendly view</a>
-  <a href="/replay">Replay</a>
+  <a href="./" style="margin-left:auto">Friendly view</a>
+  <a href="replay">Replay</a>
   <button class="kill" id="kill">KILL SWITCH</button>
 </header>
 <main>
@@ -77,14 +77,16 @@
     <div class="log" id="log"></div>
   </section>
 </main>
+<script src="config.js"></script>
 <script>
+const API = window.CARTPILOT_API_BASE || '';
 function render(s) {
   document.getElementById('state').textContent =
     (s.live.run || 'no run') + ' - ' + (s.live.state || 'IDLE') +
     (s.live.site ? ' - ' + s.live.site : '');
   document.getElementById('url').textContent = s.live.url || '';
   if (s.live.latest_screenshot)
-    document.getElementById('shot').src = '/' + s.live.latest_screenshot + '?t=' + Date.now();
+    document.getElementById('shot').src = API + '/' + s.live.latest_screenshot + '?t=' + Date.now();
   document.getElementById('compare').innerHTML =
     (s.live.comparison || []).map(c =>
       `<tr><td>${c.supplier}</td><td>${c.status}</td>` +
@@ -123,19 +125,19 @@ function render(s) {
 }
 async function refresh() {
   try {
-    const r = await fetch('/api/state'); render(await r.json());
+    const r = await fetch(API + '/api/state'); render(await r.json());
   } catch (e) { /* dashboard stays up between runs */ }
 }
 async function decide(run, decision) {
-  await fetch(`/approvals/${run}/${decision}`, { method: 'POST' }); refresh();
+  await fetch(API + `/approvals/${run}/${decision}`, { method: 'POST' }); refresh();
 }
 document.getElementById('kill').onclick = async () => {
-  await fetch('/kill', { method: 'POST' }); refresh();
+  await fetch(API + '/kill', { method: 'POST' }); refresh();
 };
 document.getElementById('runBtn').onclick = async () => {
   const msg = document.getElementById('runMsg');
   try {
-    const r = await fetch('/api/run', { method: 'POST' });
+    const r = await fetch(API + '/api/run', { method: 'POST' });
     const j = await r.json();
     if (r.status === 202) msg.textContent = 'demo started - watch it live below';
     else msg.textContent = j.error || ('run refused: ' + r.status);
@@ -143,13 +145,13 @@ document.getElementById('runBtn').onclick = async () => {
   refresh();
 };
 document.getElementById('resetBtn').onclick = async () => {
-  await fetch('/api/reset-kill', { method: 'POST' }); refresh();
+  await fetch(API + '/api/reset-kill', { method: 'POST' }); refresh();
 };
 // Live updates via Server-Sent Events (B27); polling is only a fallback
 // for browsers/proxies where the stream cannot stay open.
 let streaming = false;
 try {
-  const es = new EventSource('/api/stream');
+  const es = new EventSource(API + '/api/stream');
   es.onmessage = e => { streaming = true; render(JSON.parse(e.data)); };
   es.onerror = () => { if (!streaming) setInterval(refresh, 1500); };
 } catch (e) { setInterval(refresh, 1500); }
