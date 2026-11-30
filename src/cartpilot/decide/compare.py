@@ -184,3 +184,146 @@ def compare(offers: list[Offer], failures: dict[str, str], *,
     result.winner = top
     result.winner_unverified = list(top.unverified)
     return result
+
+
+# ---------------------------------------------------------------------
+# Basket comparison (multi-product). The chat workflow buys a LIST:
+# one supplier must be able to fill the WHOLE basket - there is no
+# split ordering. The rules mirror the strict single-product rules,
+# applied per item, and the ranking is the total basket cost:
+#
+#   eligible  = for EVERY item: offer complete, stock >=
+#               max(min_stock, item quantity), delivery <= limit
+#   shipping  = each item's flat shipping, charged once per line -
+#               exactly how the sandbox shops' own cart page adds it
+#   total     = sum(unit_price * qty) + sum(shipping)
+#   ranking   = total ascending; a tie within $0.01 -> needs-human
+#   suspicion = any sanity/injection flag on the winner -> needs-human
+#
+# A supplier that cannot fill the whole basket is EXCLUDED with the
+# reason naming what is missing or short - never silently dropped,
+# and a partial basket is never presented as a win.
+# ---------------------------------------------------------------------
+
+@dataclass
+class BasketLine:
+    product: str
+    quantity: int
+    offer: Offer | None
+    unit_usd: float | None = None
+    subtotal: float | None = None     # unit * qty
+    shipping_usd: float | None = None
+    stock: int | None = None
+    delivery_days: int | None = None
+    problem: str = ""                 # why this line fails, if it does
+
+
+@dataclass
+class BasketRow:
+    supplier: str
+    lines: list[BasketLine]
+    status: str                 # eligible | excluded | failed
+    reason: str = ""
+    items_total: float | None = None
+    shipping_total: float | None = None
+    total: float | None = None
+
+
+@dataclass
+class BasketComparison:
+    rows: list[BasketRow]
+    winner: BasketRow | None
+    flags: list[str] = field(default_factory=list)
+    needs_human_reason: str = ""
+    mode: str = "strict"
+    winner_unverified: list[str] = field(default_factory=list)
+
+
+def _money2(value: Decimal) -> float:
+    return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def compare_basket(offers: dict[str, dict[str, Offer]],
+                   failures: dict[str, str], *,
+                   items: list, min_stock: int,
+                   max_delivery_days: int) -> BasketComparison:
+    """items: list of objects with .product and .quantity (ItemCfg)."""
+    rows: list[BasketRow] = []
+    all_offers: list[Offer] = []
+    for name in sorted(set(offers) | set(failures)):
+        if name in failures:
+            rows.append(BasketRow(
+                name, [BasketLine(it.product, it.quantity, None)
+                       for it in items],
+                "failed", failures[name]))
+            continue
+        per_product = offers.get(name, {})
+        lines: list[BasketLine] = []
+        problems: list[str] = []
+        items_total = Decimal("0")
+        shipping_total = Decimal("0")
+        for it in items:
+            offer = per_product.get(it.product)
+            line = BasketLine(it.product, it.quantity, offer)
+            if offer is None:
+                line.problem = "not found at this supplier"
+                problems.append(f"{it.product}: not found")
+            else:
+                all_offers.append(offer)
+                line.stock = offer.stock
+                line.delivery_days = offer.delivery_days
+                if not offer.complete():
+                    line.problem = ("missing fields: "
+                                    + ", ".join(offer.missing))
+                    problems.append(f"{it.product}: {line.problem}")
+                elif offer.stock < max(min_stock, it.quantity):
+                    line.problem = (f"stock {offer.stock} < required "
+                                    f"{max(min_stock, it.quantity)}")
+                    problems.append(f"{it.product}: {line.problem}")
+                elif offer.delivery_days > max_delivery_days:
+                    line.problem = (f"delivery {offer.delivery_days}d "
+                                    f"> limit {max_delivery_days}d")
+                    problems.append(f"{it.product}: {line.problem}")
+                else:
+                    line.unit_usd = offer.unit_price.to_usd()
+                    line.subtotal = _money2(
+                        Decimal(str(line.unit_usd)) * it.quantity)
+                    line.shipping_usd = offer.shipping.to_usd()
+                    items_total += Decimal(str(line.subtotal))
+                    shipping_total += Decimal(str(line.shipping_usd))
+            lines.append(line)
+        if problems:
+            rows.append(BasketRow(name, lines, "excluded",
+                                  "; ".join(problems)))
+        else:
+            rows.append(BasketRow(
+                name, lines, "eligible", "",
+                items_total=_money2(items_total),
+                shipping_total=_money2(shipping_total),
+                total=_money2(items_total + shipping_total)))
+    flags = check_offers([o for o in all_offers if o.complete()])
+    eligible = sorted((r for r in rows if r.status == "eligible"),
+                      key=lambda r: r.total)
+    result = BasketComparison(rows=rows, winner=None, flags=flags)
+    if not eligible:
+        result.needs_human_reason = (
+            "no supplier can fill the whole basket")
+        return result
+    top = eligible[0]
+    if len(eligible) > 1 and \
+            abs(eligible[1].total - top.total) < 0.01:
+        result.needs_human_reason = (
+            f"tie on basket total between {top.supplier} and "
+            f"{eligible[1].supplier} (${top.total:.2f})")
+        return result
+    winner_flags = [f for f in flags
+                    if f.startswith(top.supplier + ":")]
+    for line in top.lines:
+        if line.offer:
+            winner_flags += [f"{top.supplier}: {f}"
+                             for f in line.offer.flags]
+    if winner_flags:
+        result.needs_human_reason = "; ".join(winner_flags)
+        return result
+    result.winner = top
+    return result

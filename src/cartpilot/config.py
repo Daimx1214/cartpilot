@@ -95,10 +95,33 @@ class SafetyCfg(BaseModel):
     stop_at: str = "checkout"
 
 
-class Job(BaseModel):
-    job: str
+class ItemCfg(BaseModel):
+    """One basket line: a product and how many of it to buy."""
     product: str
     quantity: int
+
+    @field_validator("quantity")
+    @classmethod
+    def _qty_positive(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError(f"item quantity must be >= 1, got {value}")
+        return value
+
+
+class Job(BaseModel):
+    job: str
+    product: str = ""
+    quantity: int = 1
+    # The basket: every run buys a LIST of items. Job files written
+    # before baskets existed name a single product/quantity; the
+    # validator below derives `items` from them, and when `items` is
+    # given it is canonical (product/quantity mirror the first line
+    # for the artefacts that still show a single headline product).
+    items: list[ItemCfg] | None = None
+    # The user's original request text (chat UI). Never read from a
+    # job file in practice; the web runner sets it so the request is
+    # written into the audit trail verbatim.
+    request_text: str = ""
     schedule: str = "weekly"
     # "strict" (default): the procurement rules - an offer is eligible
     # only with price + shipping + stock + delivery all present and in
@@ -116,6 +139,21 @@ class Job(BaseModel):
     llm: dict = Field(default_factory=lambda: {"provider": "mock"})
     browser: dict = Field(default_factory=lambda: {"provider": "local",
                                                    "headless": True})
+
+    @model_validator(mode="after")
+    def _items_canonical(self):
+        if self.items is None:
+            if not self.product:
+                raise ValueError(
+                    "job must name a product or an items basket")
+            self.items = [ItemCfg(product=self.product,
+                                  quantity=self.quantity)]
+        elif not self.items:
+            raise ValueError("job items basket must not be empty")
+        else:
+            self.product = self.items[0].product
+            self.quantity = self.items[0].quantity
+        return self
 
     @model_validator(mode="after")
     def _mode_matches_rank_by(self):

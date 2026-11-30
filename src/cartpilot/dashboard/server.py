@@ -19,8 +19,9 @@ import re
 import time
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, send_file
+from flask import Flask, Response, jsonify, request, send_file
 
+from ..complete import CompletionRunner
 from ..report.report import decide_approval
 from ..safety.audit import AuditLog
 from ..safety.killswitch import KillSwitch
@@ -79,12 +80,16 @@ def create_app(root: Path, web_run: bool | None = None,
     app = Flask(__name__)
     app.config["WEB_RUN"] = web_run
     app.config["RUNNER"] = runner
+    completion_runner = CompletionRunner(root)
+    app.config["COMPLETION_RUNNER"] = completion_runner
 
     def payload() -> dict:
         data = _state_payload(root)
         data["web_run"] = web_run
         data["kill_engaged"] = KillSwitch(root).engaged()
         data["run_status"] = runner.status() if web_run else None
+        data["completion_status"] = (completion_runner.status()
+                                     if web_run else None)
         return data
 
     @app.route("/")
@@ -125,10 +130,25 @@ def create_app(root: Path, web_run: bool | None = None,
     def run_demo():
         # Sandbox demo only - the runner's job path is fixed in code
         # (see cartpilot.webrun); there is no job parameter to abuse.
+        # The one thing a caller MAY pass is the shopping list text
+        # itself; it is validated by the deterministic parser before
+        # anything starts, and a list that cannot be read is a 400.
         if not web_run:
             return jsonify({"error": "web runs are disabled on this "
                                      "instance"}), 403
-        if not runner.start():
+        list_text = None
+        if request.is_json:
+            list_text = (request.get_json(silent=True)
+                         or {}).get("list_text")
+        if list_text:
+            from ..extract.listparse import parse_shopping_list
+            parsed = parse_shopping_list(str(list_text))
+            if not parsed.ok:
+                return jsonify({
+                    "error": "could not understand the shopping list",
+                    "errors": parsed.errors,
+                    "notes": parsed.notes}), 400
+        if not runner.start(list_text=list_text):
             return jsonify({"error": "a run is already in progress",
                             "run_status": runner.status()}), 409
         return jsonify({"started": True,
@@ -155,6 +175,87 @@ def create_app(root: Path, web_run: bool | None = None,
     def runs():
         runs = sorted({l["run"] for l in _audit_lines(root)})
         return jsonify(runs)
+
+    @app.route("/api/history")
+    def history():
+        """Every past run, merged from traces + approval records -
+        the data behind the chat UI's Shopping History, Completed
+        Sandbox Orders, Pending Approvals and Cancelled Orders.
+        Nothing here is invented: a run appears because its trace
+        or approval file exists."""
+        entries: dict[str, dict] = {}
+        traces = root / "traces"
+        if traces.exists():
+            for f in traces.glob("r_*.json"):
+                data = _read_json(f, None)
+                if not data or "run" not in data:
+                    continue
+                entries[data["run"]] = {
+                    "run": data["run"], "job": data.get("job"),
+                    "outcome": data.get("outcome"),
+                    "events": len(data.get("events", [])),
+                    "approval": None, "completion": None}
+        approvals_dir = root / "approvals"
+        if approvals_dir.exists():
+            for f in approvals_dir.glob("r_*.json"):
+                rec = _read_json(f, None)
+                if not rec or "run" not in rec:
+                    continue
+                entry = entries.setdefault(rec["run"], {
+                    "run": rec["run"], "job": rec.get("job"),
+                    "outcome": None, "events": 0,
+                    "approval": None, "completion": None})
+                entry["approval"] = {
+                    "status": rec.get("status"),
+                    "winner": rec.get("winner"),
+                    "total": rec.get("total"),
+                    "product": rec.get("product"),
+                    "quantity": rec.get("quantity"),
+                    "items": rec.get("items"),
+                    "subtotal": rec.get("subtotal"),
+                    "shipping": rec.get("shipping")}
+                entry["completion"] = rec.get("completion")
+        return jsonify({"history": sorted(
+            entries.values(), key=lambda e: e["run"], reverse=True)})
+
+    @app.route("/api/complete/<run>", methods=["POST"])
+    def complete(run):
+        """Start the sandbox completion for an approved run - the
+        fenced path in cartpilot.complete. Refusals are a 400 with
+        the reason; nothing can be forced from here."""
+        if not web_run:
+            return jsonify({"error": "web completion is disabled on "
+                                     "this instance"}), 403
+        if not _RUN_ID.match(run) or \
+                _safe_child(root / "approvals", f"{run}.json") is None:
+            return jsonify({"error": "invalid run id"}), 400
+        from ..complete import CompletionRefused, assert_completable
+        from ..config import load_job
+        from ..webrun import assert_sandbox_job
+        try:
+            job = load_job(root / "job.yml")
+            assert_sandbox_job(job)
+            record = _read_json(root / "approvals" / f"{run}.json",
+                                None)
+            if record is None:
+                return jsonify({"error": f"no approval item for "
+                                         f"{run}"}), 404
+            assert_completable(record, job)
+        except (ValueError, CompletionRefused) as exc:
+            return jsonify({"error": str(exc)}), 400
+        started, msg = completion_runner.start(run, job)
+        if not started:
+            return jsonify({"error": msg}), 409
+        return jsonify({"started": True,
+                        "completion_status":
+                            completion_runner.status()}), 202
+
+    @app.route("/api/complete/status")
+    def complete_status():
+        if not web_run:
+            return jsonify({"error": "web completion is disabled on "
+                                     "this instance"}), 403
+        return jsonify(completion_runner.status())
 
     @app.route("/api/replay/<run>")
     def replay_run(run):
@@ -185,11 +286,30 @@ def create_app(root: Path, web_run: bool | None = None,
             record = decide_approval(root / "approvals", run, decision,
                                      audit=AuditLog(root / "audit" /
                                                     "audit.jsonl"))
-            return jsonify(record)
         except FileNotFoundError:
             return jsonify({"error": f"no approval item for {run}"}), 404
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 409
+        if decision == "approved" and web_run:
+            # The chat workflow: approving a sandbox order starts its
+            # completion automatically. The completion path re-runs
+            # every refusal check itself; if it refuses, the decision
+            # still stands and the refusal is reported, not hidden.
+            record = dict(record)
+            try:
+                from ..complete import (CompletionRefused,
+                                        assert_completable)
+                from ..config import load_job
+                from ..webrun import assert_sandbox_job
+                job = load_job(root / "job.yml")
+                assert_sandbox_job(job)
+                assert_completable(record, job)
+                started, _msg = completion_runner.start(run, job)
+                record["completion_started"] = started
+            except (ValueError, CompletionRefused) as exc:
+                record["completion_started"] = False
+                record["completion_note"] = str(exc)
+        return jsonify(record)
 
     return app
 

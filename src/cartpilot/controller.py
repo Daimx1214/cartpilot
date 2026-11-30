@@ -22,14 +22,14 @@ from .browser.locators import LocatorFailed
 from .browser.network_block import install_network_block
 from .browser.session import BrowserSession
 from .config import Job
-from .decide.compare import compare
+from .decide.compare import compare, compare_basket
 from .decide.sanity import check_line_math, check_table_math
 from .errors import (CartMismatch, CheckoutNotRecognised, CheckoutReached,
                      GateDenied, KillSwitchError, SupplierFailed)
 from .extract import llm_fallback
 from .extract.normalise import fmt_money, parse_money
 from .report import report as report_mod
-from .report.trace import Trace, comparison_table
+from .report.trace import Trace, basket_table, comparison_table
 from .safety.audit import AuditLog, write_run_summary
 from .safety.budget import Budget
 from .safety.gate import Gate
@@ -142,10 +142,30 @@ class Controller:
                 "latest_screenshot": tools.last_shot if tools else "",
                 "comparison": [
                     {"supplier": r.supplier, "status": r.status,
-                     "landed_per_unit": (fmt_money(r.landed_per_unit)
-                                         if r.landed_per_unit is not None
-                                         else None),
-                     "reason": r.reason}
+                     "landed_per_unit": (
+                         fmt_money(r.landed_per_unit)
+                         if getattr(r, "landed_per_unit", None) is not None
+                         else None),
+                     "total": (fmt_money(r.total)
+                               if getattr(r, "total", None) is not None
+                               else None),
+                     "reason": r.reason,
+                     "lines": [
+                         {"product": l.product, "quantity": l.quantity,
+                          "unit": (fmt_money(l.unit_usd)
+                                   if getattr(l, "unit_usd", None)
+                                   is not None else None),
+                          "subtotal": (fmt_money(l.subtotal)
+                                       if getattr(l, "subtotal", None)
+                                       is not None else None),
+                          "shipping": (fmt_money(l.shipping_usd)
+                                       if getattr(l, "shipping_usd", None)
+                                       is not None else None),
+                          "stock": getattr(l, "stock", None),
+                          "delivery_days": getattr(l, "delivery_days",
+                                                   None),
+                          "problem": getattr(l, "problem", "")}
+                         for l in getattr(r, "lines", [])]}
                     for r in (comparison.rows if comparison else [])],
             }
             tmp = self.live_path.with_suffix(".tmp")
@@ -214,12 +234,14 @@ class Controller:
         if guards.session_expired(page):
             raise SupplierFailed(sup.name, "sign-in did not establish a session")
 
-    def _find_product_link(self, tools: BrowserTools, sup) -> bool:
+    def _find_product_link(self, tools: BrowserTools, sup,
+                           product: str | None = None) -> bool:
         """Search + paginate (B10) until the product card is opened."""
+        product = self.job.product if product is None else product
         page = tools.page
         base = sup.base_url.rstrip("/")
         try:
-            tools.type_text("Search", self.job.product, kind="searchbox",
+            tools.type_text("Search", product, kind="searchbox",
                             css_fallback="input[type='search'], input[name='q']")
             # If the search control itself cannot be located, the
             # click tool's documented fallback submits the form with
@@ -229,7 +251,7 @@ class Controller:
         except (GateDenied, KillSwitchError):
             raise
         except Exception:
-            tools.goto(f"{base}/search?q={quote_plus(self.job.product)}")
+            tools.goto(f"{base}/search?q={quote_plus(product)}")
         scanned = False
         for _ in range(self.job.limits.max_pages_per_site):
             tools.dismiss_overlays()
@@ -246,7 +268,7 @@ class Controller:
                     text = links.nth(i).inner_text()
                 except Exception:
                     continue
-                if _matches(self.job.product, text):
+                if _matches(product, text):
                     href = links.nth(i).get_attribute("href") or ""
                     tools.goto(href if href.startswith("http") else base + href)
                     return True
@@ -257,13 +279,15 @@ class Controller:
             return False
         return False
 
-    def _navigate_and_extract(self, tools: BrowserTools, sup):
-        if not self._find_product_link(tools, sup):
-            assist = keenable_search(f"{self.job.product} {sup.name}")
+    def _navigate_and_extract(self, tools: BrowserTools, sup,
+                              product: str | None = None):
+        product = self.job.product if product is None else product
+        if not self._find_product_link(tools, sup, product):
+            assist = keenable_search(f"{product} {sup.name}")
             self.trace.event("NAVIGATE",
                              f"{sup.name}: product not found in shop search; "
                              f"{assist['status']}")
-            self._gate.note("keenable", tools.page.url, self.job.product,
+            self._gate.note("keenable", tools.page.url, product,
                             result=assist["status"], verdict="info")
             raise SupplierFailed(sup.name, "product not found")
         if guards.session_expired(tools.page):
@@ -319,7 +343,30 @@ class Controller:
         self._adapter_carts[sup.name] = cart
         return offer
 
+    def _extract_item(self, tools: BrowserTools, sup, product: str):
+        """Navigate + extract ONE basket item at one supplier, with
+        the B7 single re-login retry on a mid-flow session expiry."""
+        relogins = 0
+        while True:
+            try:
+                return self._navigate_and_extract(tools, sup, product)
+            except _SessionExpired:
+                relogins += 1
+                if relogins > 1:
+                    raise SupplierFailed(
+                        sup.name, "session expired twice; stopped cleanly (B7)")
+                self.trace.event("NAVIGATE",
+                                 f"{sup.name}: session expired mid-run; "
+                                 "re-authenticating once (B7)")
+                self._gate.note("session", tools.page.url, sup.name,
+                                result="expired; re-login once",
+                                verdict="finding")
+                self._sign_in(tools, sup)
+
     def _process_supplier(self, tools: BrowserTools, sup):
+        """Sandbox suppliers return a basket: {product: Offer} for
+        every item in the job. Adapter suppliers keep their existing
+        single-Offer flow (their verified cart is kept separately)."""
         gate = self._gate
         gate.site = sup.name
         gate.state = "SIGN_IN"
@@ -335,23 +382,13 @@ class Controller:
         self._sign_in(tools, sup)
         self.trace.event("SIGN_IN", f"{sup.name}: signed in with the test account")
         gate.state = "NAVIGATE"
-        relogins = 0
-        while True:
-            try:
-                offer = self._navigate_and_extract(tools, sup)
-                offer.flags = list(self._sup_flags)
-                return offer
-            except _SessionExpired:
-                relogins += 1
-                if relogins > 1:
-                    raise SupplierFailed(
-                        sup.name, "session expired twice; stopped cleanly (B7)")
-                self.trace.event("NAVIGATE",
-                                 f"{sup.name}: session expired mid-run; "
-                                 "re-authenticating once (B7)")
-                gate.note("session", tools.page.url, sup.name,
-                          result="expired; re-login once", verdict="finding")
-                self._sign_in(tools, sup)
+        basket: dict[str, object] = {}
+        for item in self.job.items:
+            basket[item.product] = self._extract_item(
+                tools, sup, item.product)
+        for offer in basket.values():
+            offer.flags = list(self._sup_flags)
+        return basket
 
     # -- cart phase -----------------------------------------------------------
     def _cart_check(self, lines: list[dict], offer, *,
@@ -446,6 +483,299 @@ class Controller:
             raise CheckoutReached()
         raise CheckoutNotRecognised(sup.name, lines)
 
+    def _cart_check_basket(self, lines: list[dict],
+                           winner_row) -> list[str]:
+        """B15 verification for a basket: the cart must contain
+        EXACTLY the winning basket - every item present once, at the
+        requested quantity and the extracted unit price, no extras."""
+        problems: list[str] = []
+        if not lines:
+            return ["cart is empty"]
+        if len(lines) != len(winner_row.lines):
+            problems.append(
+                f"expected {len(winner_row.lines)} cart line(s), found "
+                f"{len(lines)}: "
+                + "; ".join(f"{l.get('name')} x{l.get('qty')}"
+                            for l in lines))
+        used: set[int] = set()
+        for spec in winner_row.lines:
+            offer = spec.offer
+            match_idx = None
+            for i, line in enumerate(lines):
+                if i in used:
+                    continue
+                if _matches(spec.product, line.get("name") or ""):
+                    match_idx = i
+                    break
+            if match_idx is None:
+                problems.append(
+                    f"missing cart line for {spec.product!r}")
+                continue
+            used.add(match_idx)
+            line = lines[match_idx]
+            if line.get("qty") != spec.quantity:
+                problems.append(
+                    f"quantity mismatch for {line.get('name')}: cart "
+                    f"has {line.get('qty')}, basket wants {spec.quantity}")
+            price = line.get("unit_price")
+            if price is None or offer is None or \
+                    offer.unit_price is None or \
+                    price.amount != offer.unit_price.amount or \
+                    price.currency != offer.unit_price.currency:
+                problems.append(
+                    f"unit price mismatch for {line.get('name')}: cart "
+                    f"shows {price.amount if price else '?'} "
+                    f"{price.currency if price else ''}, offer was "
+                    f"{offer.unit_price.amount if offer and offer.unit_price else '?'} "
+                    f"{offer.unit_price.currency if offer and offer.unit_price else ''}")
+        return problems
+
+    def _fill_and_verify_cart_basket(self, tools: BrowserTools, sup,
+                                     winner_row) -> list[dict]:
+        """Fill the winner's cart with the WHOLE basket, verify it by
+        re-reading the cart page, then approach checkout and stop."""
+        gate = self._gate
+        gate.site = sup.name
+        gate.state = "ACT"
+        self._loop_guard = guards.LoopGuard()
+        base = sup.base_url.rstrip("/")
+        tools.goto(base + "/")
+        if guards.session_expired(tools.page):
+            self._sign_in(tools, sup)
+        for spec in winner_row.lines:
+            rung = None
+            for attempt in range(2):
+                try:
+                    if not self._find_product_link(tools, sup,
+                                                   spec.product):
+                        raise SupplierFailed(
+                            sup.name, "winner product vanished before "
+                                      f"cart phase: {spec.product}")
+                    rung = tools.add_to_cart(spec.quantity)
+                    break
+                except _SessionExpired:
+                    if attempt == 1:
+                        raise SupplierFailed(
+                            sup.name, "session expired twice during "
+                                      "cart phase (B7)")
+                    self.trace.event(
+                        "ACT", f"{sup.name}: session expired during "
+                               "cart phase; re-authenticating once")
+                    self._sign_in(tools, sup)
+            self.trace.event(
+                "ACT", f"{sup.name}: added {spec.product} "
+                       f"x{spec.quantity} (locator rung {rung})")
+        try:
+            tools.click("View cart", kind="link")
+        except Exception:
+            tools.goto(base + "/cart")
+        self._scan_page(tools, sup.name)  # cart page scan (B11)
+        lines = tools.extract_cart()
+        problems = self._cart_check_basket(lines, winner_row)
+        if problems:
+            raise CartMismatch(
+                sup.name, "cart verification failed - "
+                + "; ".join(problems)
+                + f" | cart as read: {lines!r}")
+        self._cart_lines = lines
+        self.trace.event(
+            "ACT", f"{sup.name}: cart verified by re-reading it - "
+            + "; ".join(f"{l['name']} x{l['qty']}" for l in lines))
+        # Approach the checkout line - and stop there (B16).
+        try:
+            tools.click("Checkout")
+        except Exception:
+            tools.goto(base + "/checkout")
+        if is_checkout_page(tools.page):
+            raise CheckoutReached()
+        raise CheckoutNotRecognised(sup.name, lines)
+
+    def _finish_strict(self, tools, comparison, basket_offers,
+                       failures):
+        """The strict-mode finish: the basket winner's cart is filled
+        and verified, the agent stops at checkout, and an approval
+        item carrying the full priced basket is written. Payment
+        never happens here - an approved sandbox order is completed
+        later, by the separate completion path (complete.py)."""
+        job, root = self.job, self.root
+        if not basket_offers and len(failures) == len(job.suppliers):
+            detail = ("all suppliers failed: "
+                      + "; ".join(f"{k} - {v}" for k, v
+                                  in failures.items()))
+            self.trace.event("FAILED_SAFE", detail)
+            return "FAILED_SAFE", detail
+        if comparison.needs_human_reason or comparison.winner is None:
+            detail = comparison.needs_human_reason or "no winner"
+            self.trace.event("COMPARE", f"needs-human: {detail}")
+            return "NEEDS_HUMAN", detail
+        winner = comparison.winner
+        winner_sup = next(s for s in job.suppliers
+                          if s.name == winner.supplier)
+        self.trace.event(
+            "COMPARE",
+            f"winner: {winner_sup.name} - basket total "
+            f"{fmt_money(winner.total)} (items "
+            f"{fmt_money(winner.items_total)} + shipping "
+            f"{fmt_money(winner.shipping_total)})")
+        self._live(tools, comparison)
+        items_detail = [
+            {"product": line.product, "quantity": line.quantity,
+             "unit_price": line.unit_usd, "subtotal": line.subtotal}
+            for line in winner.lines]
+        total_qty = sum(line.quantity for line in winner.lines)
+        product_label = (job.items[0].product if len(job.items) == 1
+                         else f"Basket ({len(job.items)} items)")
+        note = ("Stopped at checkout. NOT PAID. Approving completes "
+                "this order ONLY on the sandbox test store with its "
+                "fake payment method; real payment is impossible.")
+        if winner_sup.name in self._adapter_carts:
+            cart = self._adapter_carts[winner_sup.name]
+            self._gate.state = "AWAIT_APPROVAL"
+            report_mod.write_approval(
+                root / "approvals", run_id=self.run_id,
+                job_name=job.job, product=product_label,
+                quantity=total_qty, comparison=comparison,
+                cart_lines=cart["lines"],
+                winner_shot=tools.last_shot,
+                note=cart["note"] + " " + note,
+                items_detail=items_detail, subtotal=winner.items_total,
+                shipping_total=winner.shipping_total)
+            detail = (f"stopped at checkout on {winner_sup.name}; "
+                      "approval item written; NOT PAID")
+            self.trace.event("AWAIT_APPROVAL", detail)
+            return "AWAIT_APPROVAL", detail
+        try:
+            self._fill_and_verify_cart_basket(tools, winner_sup, winner)
+        except CheckoutReached:
+            self._gate.state = "AWAIT_APPROVAL"
+            report_mod.write_approval(
+                root / "approvals", run_id=self.run_id,
+                job_name=job.job, product=product_label,
+                quantity=total_qty, comparison=comparison,
+                cart_lines=getattr(self, "_cart_lines", []),
+                winner_shot=tools.last_shot, note=note,
+                items_detail=items_detail, subtotal=winner.items_total,
+                shipping_total=winner.shipping_total)
+            detail = (f"stopped at checkout on {winner_sup.name}; "
+                      "approval item written; NOT PAID")
+            self.trace.event("AWAIT_APPROVAL", detail)
+            return "AWAIT_APPROVAL", detail
+        except CartMismatch as exc:
+            detail = str(exc)
+            self.trace.event("NEEDS_HUMAN", detail)
+            return "NEEDS_HUMAN", detail
+        except CheckoutNotRecognised as exc:
+            self._gate.state = "AWAIT_APPROVAL"
+            report_mod.write_approval(
+                root / "approvals", run_id=self.run_id,
+                job_name=job.job, product=product_label,
+                quantity=total_qty, comparison=comparison,
+                cart_lines=exc.cart_lines,
+                winner_shot=tools.last_shot,
+                note=("Cart verified, but the checkout page was not "
+                      "recognised; stopped for human review. NOT PAID."),
+                items_detail=items_detail, subtotal=winner.items_total,
+                shipping_total=winner.shipping_total)
+            detail = str(exc)
+            self.trace.event("NEEDS_HUMAN", detail)
+            return "NEEDS_HUMAN", detail
+
+    def _finish_price_watch(self, tools, comparison, offers,
+                            failures):
+        """The price-watch finish: unchanged semantics - a
+        winner routes to an approval item written from the
+        adapter's verified cart or the generic cart phase."""
+        job, root = self.job, self.root
+        if not offers:
+            outcome = "FAILED_SAFE"
+            detail = ("all suppliers failed: "
+                      + "; ".join(f"{k} - {v}" for k, v
+                                  in failures.items()))
+            self.trace.event("FAILED_SAFE", detail)
+        elif comparison.needs_human_reason or comparison.winner is None:
+            outcome = "NEEDS_HUMAN"
+            detail = comparison.needs_human_reason or "no winner"
+            self.trace.event("COMPARE", f"needs-human: {detail}")
+        else:
+            winner_sup = next(s for s in self.job.suppliers
+                              if s.name == comparison.winner.supplier)
+            basis = ("landed" if self.job.mode == "strict"
+                     else "unit price (price-watch mode)")
+            self.trace.event(
+                "COMPARE",
+                f"winner: {winner_sup.name} at "
+                f"{fmt_money(comparison.winner.landed_per_unit)}/unit {basis}")
+            self._live(tools, comparison)
+            if winner_sup.name in self._adapter_carts:
+                # Adapter suppliers already filled and
+                # verified their carts and stopped at
+                # their checkout boundary during
+                # processing; the approval item is
+                # written from that verified cart.
+                cart = self._adapter_carts[winner_sup.name]
+                self._gate.state = "AWAIT_APPROVAL"
+                note = cart["note"]
+                if self.job.mode == "price_watch":
+                    note = (
+                        "PRICE-WATCH MODE: ranked on "
+                        "unit price only. Unverified "
+                        "for the winner: "
+                        + ("; ".join(
+                            comparison.winner_unverified)
+                           or "none")
+                        + ". A human must confirm "
+                          "availability and delivery "
+                          "before ordering. ") + note
+                report_mod.write_approval(
+                    self.root / "approvals", run_id=self.run_id,
+                    job_name=self.job.job,
+                    product=comparison.winner.offer.product_name,
+                    quantity=self.job.quantity,
+                    comparison=comparison,
+                    cart_lines=cart["lines"],
+                    winner_shot=tools.last_shot,
+                    note=note)
+                outcome = "AWAIT_APPROVAL"
+                detail = (f"stopped at checkout on "
+                          f"{winner_sup.name}; approval "
+                          "item written; NOT PAID")
+                self.trace.event("AWAIT_APPROVAL", detail)
+            else:
+                try:
+                    self._fill_and_verify_cart(
+                        tools, winner_sup, comparison.winner.offer)
+                except CheckoutReached:
+                    self._gate.state = "AWAIT_APPROVAL"
+                    report_mod.write_approval(
+                        self.root / "approvals", run_id=self.run_id,
+                        job_name=self.job.job, product=self.job.product,
+                        quantity=self.job.quantity, comparison=comparison,
+                        cart_lines=getattr(self, "_cart_lines", []),
+                        winner_shot=tools.last_shot)
+                    outcome = "AWAIT_APPROVAL"
+                    detail = (f"stopped at checkout on {winner_sup.name}; "
+                              "approval item written; NOT PAID")
+                    self.trace.event("AWAIT_APPROVAL", detail)
+                except CartMismatch as exc:
+                    outcome = "NEEDS_HUMAN"
+                    detail = str(exc)
+                    self.trace.event("NEEDS_HUMAN", detail)
+                except CheckoutNotRecognised as exc:
+                    self._gate.state = "AWAIT_APPROVAL"
+                    report_mod.write_approval(
+                        self.root / "approvals", run_id=self.run_id,
+                        job_name=self.job.job, product=self.job.product,
+                        quantity=self.job.quantity, comparison=comparison,
+                        cart_lines=exc.cart_lines,
+                        winner_shot=tools.last_shot,
+                        note=("Cart verified, but the checkout page "
+                              "was not recognised; stopped for "
+                              "human review. NOT PAID."))
+                    outcome = "NEEDS_HUMAN"
+                    detail = str(exc)
+                    self.trace.event("NEEDS_HUMAN", detail)
+        return outcome, detail
+
     def _summarise(self) -> None:
         """Record the audit chain's end state for this run
         (runs/<run>.summary.json), so later truncation or forged
@@ -527,8 +857,20 @@ class Controller:
                           run_id=self.run_id)
         self._llm = llm_fallback.get_provider(job.llm.get("provider", "mock"))
         vault = Vault([s.model_dump() for s in job.suppliers])
+        if job.request_text:
+            # The user's own words are part of the audit record
+            # (chat workflow): what was asked, verbatim, before any
+            # browsing happens.
+            audit.write(run=self.run_id, state="INIT", site="", url="",
+                        action="user_request", target=job.job,
+                        verdict="allowed",
+                        result=job.request_text[:500])
+            self.trace.event(
+                "INIT", f"user request: {job.request_text[:200]}")
         offers, failures = [], {}
+        basket_offers: dict[str, dict] = {}
         comparison = None
+        comparison_md = ""
         outcome, detail = "FAILED_SAFE", ""
         tools = None
         try:
@@ -590,15 +932,28 @@ class Controller:
                     for sup in job.suppliers:
                         self._heartbeat()
                         try:
-                            offer = self._process_supplier(tools, sup)
-                            offers.append(offer)
-                            self.trace.event(
-                                "EXTRACT",
-                                f"{sup.name}: price "
-                                f"{offer.unit_price.amount if offer.unit_price else '?'} "
-                                f"{offer.unit_price.currency if offer.unit_price else ''}, "
-                                f"shipping {offer.shipping.amount if offer.shipping else '?'}, "
-                                f"stock {offer.stock}, delivery {offer.delivery_days}d")
+                            result = self._process_supplier(tools, sup)
+                            if isinstance(result, dict):
+                                basket_offers[sup.name] = result
+                                for item in job.items:
+                                    offer = result[item.product]
+                                    self.trace.event(
+                                        "EXTRACT",
+                                        f"{sup.name}: {item.product} - price "
+                                        f"{offer.unit_price.amount if offer.unit_price else '?'} "
+                                        f"{offer.unit_price.currency if offer.unit_price else ''}, "
+                                        f"shipping {offer.shipping.amount if offer.shipping else '?'}, "
+                                        f"stock {offer.stock}, delivery {offer.delivery_days}d")
+                            else:
+                                offer = result
+                                offers.append(offer)
+                                self.trace.event(
+                                    "EXTRACT",
+                                    f"{sup.name}: price "
+                                    f"{offer.unit_price.amount if offer.unit_price else '?'} "
+                                    f"{offer.unit_price.currency if offer.unit_price else ''}, "
+                                    f"shipping {offer.shipping.amount if offer.shipping else '?'}, "
+                                    f"stock {offer.stock}, delivery {offer.delivery_days}d")
                         except KillSwitchError:
                             raise
                         except LocatorFailed as exc:
@@ -631,111 +986,46 @@ class Controller:
                                 f"{sup.name}: FAILED - "
                                 f"{type(exc).__name__}: {exc}")
                         # Stream what we have so far to the dashboard.
-                        partial = compare(
+                        if job.mode == "strict":
+                            partial = compare_basket(
+                                basket_offers, failures,
+                                items=job.items,
+                                min_stock=job.criteria.min_stock,
+                                max_delivery_days=job.criteria.max_delivery_days)
+                        else:
+                            partial = compare(
+                                offers, failures, quantity=job.quantity,
+                                min_stock=job.criteria.min_stock,
+                                max_delivery_days=job.criteria.max_delivery_days,
+                                rank_by=job.criteria.rank_by,
+                                mode=job.mode)
+                        self._live(tools, partial)
+                    self._heartbeat()
+                    self._gate.state = "COMPARE"
+                    if job.mode == "strict":
+                        comparison = compare_basket(
+                            basket_offers, failures, items=job.items,
+                            min_stock=job.criteria.min_stock,
+                            max_delivery_days=job.criteria.max_delivery_days)
+                        for flag in comparison.flags:
+                            self.trace.finding("price-sanity", "compare", flag)
+                        outcome, detail = self._finish_strict(
+                            tools, comparison, basket_offers, failures)
+                        comparison_md = ("## Comparison\n\n"
+                                         + basket_table(comparison.rows))
+                    else:
+                        comparison = compare(
                             offers, failures, quantity=job.quantity,
                             min_stock=job.criteria.min_stock,
                             max_delivery_days=job.criteria.max_delivery_days,
                             rank_by=job.criteria.rank_by,
                             mode=job.mode)
-                        self._live(tools, partial)
-                    self._heartbeat()
-                    self._gate.state = "COMPARE"
-                    comparison = compare(
-                        offers, failures, quantity=job.quantity,
-                        min_stock=job.criteria.min_stock,
-                        max_delivery_days=job.criteria.max_delivery_days,
-                        rank_by=job.criteria.rank_by,
-                        mode=job.mode)
-                    for flag in comparison.flags:
-                        self.trace.finding("price-sanity", "compare", flag)
-                    if not offers:
-                        outcome = "FAILED_SAFE"
-                        detail = ("all suppliers failed: "
-                                  + "; ".join(f"{k} - {v}" for k, v
-                                              in failures.items()))
-                        self.trace.event("FAILED_SAFE", detail)
-                    elif comparison.needs_human_reason or comparison.winner is None:
-                        outcome = "NEEDS_HUMAN"
-                        detail = comparison.needs_human_reason or "no winner"
-                        self.trace.event("COMPARE", f"needs-human: {detail}")
-                    else:
-                        winner_sup = next(s for s in job.suppliers
-                                          if s.name == comparison.winner.supplier)
-                        basis = ("landed" if job.mode == "strict"
-                                 else "unit price (price-watch mode)")
-                        self.trace.event(
-                            "COMPARE",
-                            f"winner: {winner_sup.name} at "
-                            f"{fmt_money(comparison.winner.landed_per_unit)}/unit {basis}")
-                        self._live(tools, comparison)
-                        if winner_sup.name in self._adapter_carts:
-                            # Adapter suppliers already filled and
-                            # verified their carts and stopped at
-                            # their checkout boundary during
-                            # processing; the approval item is
-                            # written from that verified cart.
-                            cart = self._adapter_carts[winner_sup.name]
-                            self._gate.state = "AWAIT_APPROVAL"
-                            note = cart["note"]
-                            if job.mode == "price_watch":
-                                note = (
-                                    "PRICE-WATCH MODE: ranked on "
-                                    "unit price only. Unverified "
-                                    "for the winner: "
-                                    + ("; ".join(
-                                        comparison.winner_unverified)
-                                       or "none")
-                                    + ". A human must confirm "
-                                      "availability and delivery "
-                                      "before ordering. ") + note
-                            report_mod.write_approval(
-                                root / "approvals", run_id=self.run_id,
-                                job_name=job.job,
-                                product=comparison.winner.offer.product_name,
-                                quantity=job.quantity,
-                                comparison=comparison,
-                                cart_lines=cart["lines"],
-                                winner_shot=tools.last_shot,
-                                note=note)
-                            outcome = "AWAIT_APPROVAL"
-                            detail = (f"stopped at checkout on "
-                                      f"{winner_sup.name}; approval "
-                                      "item written; NOT PAID")
-                            self.trace.event("AWAIT_APPROVAL", detail)
-                        else:
-                            try:
-                                self._fill_and_verify_cart(
-                                    tools, winner_sup, comparison.winner.offer)
-                            except CheckoutReached:
-                                self._gate.state = "AWAIT_APPROVAL"
-                                report_mod.write_approval(
-                                    root / "approvals", run_id=self.run_id,
-                                    job_name=job.job, product=job.product,
-                                    quantity=job.quantity, comparison=comparison,
-                                    cart_lines=getattr(self, "_cart_lines", []),
-                                    winner_shot=tools.last_shot)
-                                outcome = "AWAIT_APPROVAL"
-                                detail = (f"stopped at checkout on {winner_sup.name}; "
-                                          "approval item written; NOT PAID")
-                                self.trace.event("AWAIT_APPROVAL", detail)
-                            except CartMismatch as exc:
-                                outcome = "NEEDS_HUMAN"
-                                detail = str(exc)
-                                self.trace.event("NEEDS_HUMAN", detail)
-                            except CheckoutNotRecognised as exc:
-                                self._gate.state = "AWAIT_APPROVAL"
-                                report_mod.write_approval(
-                                    root / "approvals", run_id=self.run_id,
-                                    job_name=job.job, product=job.product,
-                                    quantity=job.quantity, comparison=comparison,
-                                    cart_lines=exc.cart_lines,
-                                    winner_shot=tools.last_shot,
-                                    note=("Cart verified, but the checkout page "
-                                          "was not recognised; stopped for "
-                                          "human review. NOT PAID."))
-                                outcome = "NEEDS_HUMAN"
-                                detail = str(exc)
-                                self.trace.event("NEEDS_HUMAN", detail)
+                        for flag in comparison.flags:
+                            self.trace.finding("price-sanity", "compare", flag)
+                        outcome, detail = self._finish_price_watch(
+                            tools, comparison, offers, failures)
+                        comparison_md = ("## Comparison\n\n"
+                                         + comparison_table(comparison.rows))
                     self._live(tools, comparison)
                 finally:
                     watchdog.stop()
@@ -768,9 +1058,7 @@ class Controller:
         self.trace.outcome = outcome
         extra = f"Outcome detail: {detail}" if detail else ""
         self.trace.save(root / "traces",
-                        comparison_md=("## Comparison\n\n" +
-                                       comparison_table(comparison.rows)
-                                       if comparison else ""),
+                        comparison_md=comparison_md if comparison else "",
                         extra_md=extra)
         self._summarise()
         if outcome in ("AWAIT_APPROVAL", "NEEDS_HUMAN"):

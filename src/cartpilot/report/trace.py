@@ -53,6 +53,45 @@ class Trace:
         return json_path, md_path
 
 
+def basket_table(rows) -> str:
+    """Markdown for a basket comparison: one line per (supplier,
+    item), with the supplier's basket total on its first line."""
+    lines = ["| Supplier | Item | Unit | Qty | Line total | Shipping | "
+             "Stock | Delivery | Basket total | Status |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
+    for row in rows:
+        if row.status == "failed" or not row.lines:
+            lines.append(f"| {row.supplier} | - | - | - | - | - | - | "
+                         f"- | - | FAILED: {row.reason} |")
+            continue
+        for i, line in enumerate(row.lines):
+            o = line.offer
+            unit = (fmt_money(line.unit_usd)
+                    if line.unit_usd is not None else "-")
+            sub = (fmt_money(line.subtotal)
+                   if line.subtotal is not None else "-")
+            ship = (fmt_money(line.shipping_usd)
+                    if line.shipping_usd is not None else "-")
+            stock = str(line.stock) if line.stock is not None else "-"
+            dlv = (f"{line.delivery_days}d"
+                   if line.delivery_days is not None else "-")
+            total = (fmt_money(row.total)
+                     if i == 0 and row.total is not None else "")
+            status = ""
+            if i == 0:
+                status = (row.status if row.status != "excluded"
+                          else f"excluded: {row.reason}")
+            elif line.problem:
+                status = line.problem
+            name = (o.product_name if o and o.product_name
+                    else line.product)
+            lines.append(
+                f"| {row.supplier if i == 0 else ''} | {name} | {unit} "
+                f"| {line.quantity} | {sub} | {ship} | {stock} | {dlv} "
+                f"| {total} | {status} |")
+    return "\n".join(lines)
+
+
 def comparison_table(rows) -> str:
     lines = ["| Supplier | Price | Shipping | Stock | Delivery | Landed/unit | Status |",
              "|---|---|---|---|---|---|---|"]

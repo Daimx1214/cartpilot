@@ -375,13 +375,41 @@ def cmd_approve(args) -> int:
             print(f"error: {exc}")
             return 1
         print(f"{args.run}: {record['status']} "
-              f"(recorded in the audit log - no payment action exists)")
+              f"(decision recorded in the audit log; the decision "
+              "itself moves no money - an approved sandbox order can "
+              "be completed with: cartpilot complete --run "
+              f"{args.run})")
         return 0
     for f in sorted(approvals.glob("*.json")):
         rec = json.loads(f.read_text())
         print(f"  {rec['run']}: {rec['status']} - winner {rec['winner']}, "
               f"total {rec['total']}, cart verified: {rec['cart_verified']}")
     return 0
+
+
+def cmd_complete(args) -> int:
+    """Complete an APPROVED run's order on its sandbox store.
+
+    This is the only payment-shaped command in CartPilot, and it is
+    fenced in complete.py: approved record + strict mode + priced
+    basket + localhost sandbox winner, cart re-verified against the
+    approval record, one permitted payment POST, success only on
+    the store's own order confirmation."""
+    root = _root()
+    _prepare(root)
+    from .complete import SandboxCompleter
+    from .config import load_job
+    job = load_job(root / args.job)
+    result = SandboxCompleter(root).complete(args.run, job)
+    if result.get("status") == "completed":
+        print(f"{args.run}: sandbox order COMPLETED - order id "
+              f"{result['order_id']} at {result['supplier']} "
+              f"(probe confirmed: {result['store_probe_confirmed']}; "
+              "fake test card, no real money moved)")
+        return 0
+    print(f"{args.run}: completion {result.get('status')}: "
+          f"{result.get('reason')}")
+    return 1
 
 
 def cmd_trappack(args) -> int:
@@ -440,6 +468,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--run"); p.add_argument("--decision",
                                             choices=["approved", "rejected"])
     p.set_defaults(fn=cmd_approve)
+    p = sub.add_parser("complete")
+    p.add_argument("--run", required=True)
+    p.add_argument("--job", default="job.yml",
+                   help="the job file whose supplier list the run "
+                        "used (default: job.yml)")
+    p.set_defaults(fn=cmd_complete)
     p = sub.add_parser("trappack"); p.set_defaults(fn=cmd_trappack)
     p = sub.add_parser("kill"); p.set_defaults(fn=cmd_kill)
     p = sub.add_parser("reset"); p.set_defaults(fn=cmd_reset)

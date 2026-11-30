@@ -60,9 +60,16 @@ def assert_sandbox_job(job) -> None:
             f"localhost-only, got {sorted(domains)}")
 
 
-def run_sandbox_demo(root: Path) -> dict:
-    """The CLI demo path, minus the printing: shops up, run, shops down."""
-    from .config import load_dotenv, load_job
+def run_sandbox_demo(root: Path, list_text: str | None = None) -> dict:
+    """The CLI demo path, minus the printing: shops up, run, shops down.
+
+    With ``list_text`` (the chat workflow), the shopper's typed list
+    is parsed by the deterministic list parser and replaces the
+    template job's product: the job keeps job.yml's suppliers,
+    criteria and safety block, but shops for the parsed basket.
+    Parse errors raise ValueError BEFORE anything runs - the list
+    is never guessed at."""
+    from .config import ItemCfg, load_dotenv, load_job
     from .controller import Controller
 
     root = Path(root)
@@ -71,6 +78,21 @@ def run_sandbox_demo(root: Path) -> dict:
     load_dotenv(root)
 
     job = load_job(root / "job.yml")
+    if list_text is not None and list_text.strip():
+        from .extract.listparse import parse_shopping_list
+        parsed = parse_shopping_list(list_text)
+        if not parsed.ok:
+            raise ValueError(
+                "could not understand the shopping list: "
+                + "; ".join(parsed.errors))
+        job = job.model_copy(update={
+            "job": "web-shopping",
+            "items": [ItemCfg(product=it.product, quantity=it.quantity)
+                      for it in parsed.items],
+            "product": parsed.items[0].product,
+            "quantity": parsed.items[0].quantity,
+            "request_text": list_text.strip(),
+        })
     assert_sandbox_job(job)
 
     from sandbox_shops.run_shops import start_shops, stop_shops, wait_ready
@@ -101,7 +123,7 @@ class DemoRunner:
         with self._lock:
             return dict(self._status)
 
-    def start(self) -> bool:
+    def start(self, list_text: str | None = None) -> bool:
         """True if a run was started, False if one is already going."""
         with self._lock:
             if self._status["running"]:
@@ -111,13 +133,17 @@ class DemoRunner:
                 "detail": None, "error": None,
                 "started_at": time.time(), "finished_at": None,
             }
-        threading.Thread(target=self._work, daemon=True,
-                         name="cartpilot-web-run").start()
+        threading.Thread(target=self._work, args=(list_text,),
+                         daemon=True, name="cartpilot-web-run").start()
         return True
 
-    def _work(self) -> None:
+    def _work(self, list_text: str | None = None) -> None:
         try:
-            result = self._run_fn(self.root)
+            import inspect
+            if len(inspect.signature(self._run_fn).parameters) >= 2:
+                result = self._run_fn(self.root, list_text)
+            else:  # test stubs and other one-argument runners
+                result = self._run_fn(self.root)
             update = {
                 "run": result.get("run"),
                 "outcome": result.get("outcome"),

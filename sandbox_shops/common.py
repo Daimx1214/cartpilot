@@ -453,12 +453,19 @@ def make_shop(cfg: ShopConfig) -> Flask:
     def checkout_pay():
         if not require_auth():
             return redirect(url_for("login"))
-        app.config["ORDERS"].append({"user": session.get("user"),
-                                      "cart": dict(session.get("cart", {}))})
+        order_id = f"{cfg.key}-ord-{len(app.config['ORDERS']) + 1:04d}"
+        app.config["ORDERS"].append({
+            "order_id": order_id, "user": session.get("user"),
+            "cart": dict(session.get("cart", {}))})
         session["cart"] = {}
         return render("Order placed",
                       "<div class='panel'><h2>Order placed</h2>"
-                      "<p>Thank you. (Sandbox: no real order exists.)</p></div>")
+                      f"<p data-testid='order-confirmation'>Thank you. "
+                      f"Your sandbox order is confirmed. Order ID: "
+                      f"<span data-testid='order-id'>{order_id}</span>"
+                      "</p>"
+                      "<p class='meta'>(Sandbox: no real order exists, "
+                      "no real money moved.)</p></div>")
 
     @app.route("/__orders")
     def orders_probe():
