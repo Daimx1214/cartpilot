@@ -112,24 +112,32 @@ class DemoRunner:
         self.root = Path(root)
         self._run_fn = run_fn or run_sandbox_demo
         self._lock = threading.Lock()
+        self._on_finish = None
         self._status = {
             "running": False, "run": None, "outcome": None,
-            "detail": None, "error": None,
+            "detail": None, "error": None, "owner_id": None,
             "started_at": None, "finished_at": None,
         }
+
+    def set_on_finish(self, callback) -> None:
+        """Called with the finished status dict after every run —
+        the dashboard uses it to stamp the run with its owner's
+        account (per-user data isolation)."""
+        self._on_finish = callback
 
     def status(self) -> dict:
         with self._lock:
             return dict(self._status)
 
-    def start(self, list_text: str | None = None) -> bool:
+    def start(self, list_text: str | None = None,
+              owner_id: int | None = None) -> bool:
         """True if a run was started, False if one is already going."""
         with self._lock:
             if self._status["running"]:
                 return False
             self._status = {
                 "running": True, "run": None, "outcome": None,
-                "detail": None, "error": None,
+                "detail": None, "error": None, "owner_id": owner_id,
                 "started_at": time.time(), "finished_at": None,
             }
         threading.Thread(target=self._work, args=(list_text,),
@@ -158,3 +166,10 @@ class DemoRunner:
             self._status.update(update)
             self._status["running"] = False
             self._status["finished_at"] = time.time()
+            finished = dict(self._status)
+        if self._on_finish is not None:
+            try:
+                self._on_finish(finished)
+            except Exception:
+                # Ownership stamping must never wedge the runner.
+                pass

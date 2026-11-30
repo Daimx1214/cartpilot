@@ -10,6 +10,26 @@ import pytest  # noqa: E402
 from cartpilot.config import load_dotenv  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _demo_session(monkeypatch):
+    """Every Flask test client starts logged in as the built-in
+    demo account. The dashboard's API requires a session now, and
+    all pre-account fixture data belongs to the demo account — so
+    the existing suites keep exercising exactly the data they set
+    up. Auth-specific tests log out or sign up fresh accounts."""
+    from flask import Flask
+
+    original = Flask.test_client
+
+    def logged_in_client(self, *args, **kwargs):
+        client = original(self, *args, **kwargs)
+        client.post("/api/auth/login", json={
+            "email": "demo@cartpilot.test", "password": "demo1234"})
+        return client
+
+    monkeypatch.setattr(Flask, "test_client", logged_in_client)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def shops():
     from sandbox_shops.run_shops import start_shops, stop_shops, wait_ready
