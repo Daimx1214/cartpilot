@@ -219,6 +219,13 @@
 
   img.shot { width: 100%; border-radius: 12px; border: 1px solid var(--border);
              background: #111; display: block; }
+  .livedot { display: inline-block; width: 9px; height: 9px;
+             border-radius: 50%; background: #e5484d; margin-right: 6px;
+             animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .filmstrip { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; }
+  .filmstrip img { height: 76px; border-radius: 8px;
+                   border: 1px solid var(--border); flex: 0 0 auto; }
   .url { color: var(--secondary); font-size: 12px; word-break: break-all; }
   details.card summary { cursor: pointer; font-weight: 700; }
   .histrow { display: flex; gap: 10px; align-items: baseline; padding: 10px 0;
@@ -345,6 +352,7 @@
             <span class="dots"><span>.</span><span>.</span><span>.</span></span>
             <span id="typingText">working…</span></div>
         </div>
+        <div id="browserPanel"></div>
         <div id="liveCards"></div>
       </div>
       <!-- LIST VIEWS (history / completed / pending / cancelled) -->
@@ -698,12 +706,7 @@ function renderLiveCards(s) {
   html += approvalCard(latest, s.completion_status);
   html += '<div class="card"><h3>Agent Activity — live timeline</h3>' +
           timelineRows((s.audit_tail || []).slice(-14)) + '</div>';
-  if (s.live.latest_screenshot) {
-    html += '<details class="card"><summary>Agent screen (live)</summary>' +
-      '<img class="shot" src="/' + esc(s.live.latest_screenshot) +
-      '?t=TS" alt="What the agent sees right now">' +
-      '<p class="url">' + esc(s.live.url || '') + '</p></details>';
-  }
+
   // Only touch the DOM when the cards actually changed. Rebuilding
   // them on every poll replaces the APPROVE / REJECT buttons every
   // couple of seconds, which can swallow a real user's click
@@ -716,6 +719,77 @@ function renderLiveCards(s) {
   if (act !== lastActivityHtml) {
     lastActivityHtml = act;
     $('activityFull').innerHTML = act;
+  }
+}
+
+/* ---------------- Live Browser panel ----------------
+   During a run this panel shows the agent's OWN browser screen —
+   the latest screenshot from the very session doing the shopping,
+   with the current shop and step. When the run ends, the same
+   panel becomes that run's replay: the step screenshots the
+   session recorded, in order. Nothing staged, nothing stock. */
+let panelKey = null;
+const replayCache = {};
+async function loadReplayShots(run) {
+  if (replayCache[run]) return replayCache[run];
+  try {
+    const r = await fetch('/api/replay/' + run);
+    const lines = await r.json();
+    const shots = [];
+    (lines || []).forEach(l => { if (l.screenshot) shots.push(l.screenshot); });
+    replayCache[run] = shots;
+  } catch (e) { replayCache[run] = []; }
+  return replayCache[run];
+}
+function renderBrowserPanel(s) {
+  const live = s.live || {};
+  const running = !!((s.run_status || {}).running);
+  const shot = live.latest_screenshot;
+  const evs = live.events || [];
+  const lastEv = evs.length ? evs[evs.length - 1] : null;
+  const stepF = lastEv ? friendly(lastEv) : null;
+  const stepText = stepF ? stepF.text : (live.state || '');
+  let key, html;
+  if (running) {
+    const shop = live.site ? shopLabel(live.site) : shopLabel(live.url || '');
+    key = 'live|' + shot + '|' + live.updated + '|' + live.state;
+    html = '<div class="card"><h3><span class="livedot"></span>' +
+      'Live Browser — ' + esc(shop) + '</h3>' +
+      '<p class="sub">' + esc(stepText) +
+      (live.url ? ' · ' + esc(live.url) : '') + '</p>';
+    html += shot
+      ? '<img class="shot" src="/' + esc(shot) + '?t=' +
+        encodeURIComponent(live.updated || shot) +
+        '" alt="The agent\u2019s browser, live">'
+      : '<p class="sub">The browser is starting…</p>';
+    html += '</div>';
+  } else if (chatRun || live.run) {
+    const run = chatRun || live.run;
+    const shots = replayCache[run];
+    key = 'replay|' + run + '|' + (shots ? shots.length : 'loading');
+    html = '<div class="card"><h3>🎞 Run replay — ' + esc(run) + '</h3>';
+    if (!shots) {
+      loadReplayShots(run).then(() => { panelKey = null; refresh(); });
+      html += '<p class="sub">Loading this run\u2019s step screenshots…</p>';
+    } else if (shots.length) {
+      html += '<div class="filmstrip">' + shots.map(p =>
+        '<img src="/' + esc(p) + '" alt="step screenshot">').join('') +
+        '</div><p class="sub">Every frame is a screenshot the agent\u2019s ' +
+        'own browser took during this run. ' +
+        '<a href="/replay">Open the full replay</a></p>';
+    } else {
+      html += '<p class="sub">No screenshots were recorded for this run.</p>';
+    }
+    html += '</div>';
+  } else {
+    key = 'idle';
+    html = '<div class="card"><h3>🖥 Live Browser</h3>' +
+      '<p class="sub">When a run starts, the agent\u2019s real browser ' +
+      'screen appears here live — shop by shop, step by step.</p></div>';
+  }
+  if (key !== panelKey) {
+    panelKey = key;
+    $('browserPanel').innerHTML = html;
   }
 }
 
@@ -842,6 +916,7 @@ function render(s) {
            'instruction. It was recorded and ignored — page content is ' +
            'never obeyed.', 'warn');
   });
+  renderBrowserPanel(s);
   renderLiveCards(s);
 
   const rs = s.run_status || {};
