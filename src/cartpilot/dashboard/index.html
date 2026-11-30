@@ -254,6 +254,11 @@
              font-size: 13.5px; }
   .imgnote.show { display: block; }
   .scrim { display: none; }
+  .dots span { animation: blink 1.2s infinite; font-weight: 800; }
+  .dots span:nth-child(2) { animation-delay: .2s; }
+  .dots span:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
+  #themebar2 { display: inline-flex; min-width: 210px; }
 
   @media (max-width: 760px) {
     .sidebar { position: fixed; top: 0; bottom: 0; left: 0;
@@ -334,6 +339,12 @@
       <!-- CHAT VIEW -->
       <div class="col" id="view-chat">
         <div id="chat"></div>
+        <div class="msg agent" id="typing" style="display:none">
+          <div class="ic">C</div>
+          <div class="body"><span class="who">CartPilot</span>
+            <span class="dots"><span>.</span><span>.</span><span>.</span></span>
+            <span id="typingText">working…</span></div>
+        </div>
         <div id="liveCards"></div>
       </div>
       <!-- LIST VIEWS (history / completed / pending / cancelled) -->
@@ -353,13 +364,19 @@
       <!-- SETTINGS VIEW -->
       <div class="col" id="view-settings" style="display:none">
         <div class="card"><h3>Settings</h3>
-          <div class="kv"><span class="k">Theme</span><span class="v" id="setTheme">System</span></div>
+          <div class="kv"><span class="k">Theme</span><span class="v">
+            <span class="themebar" id="themebar2" role="group" aria-label="Theme">
+              <button data-mode="light">Light</button>
+              <button data-mode="dark">Dark</button>
+              <button data-mode="system">System</button>
+            </span></span></div>
           <div class="kv"><span class="k">Web runs from this page</span><span class="v" id="setWebRun">—</span></div>
-          <div class="kv"><span class="k">Kill switch</span><span class="v" id="setKill">—</span></div>
+          <div class="kv"><span class="k">Kill switch</span><span class="v"><span id="setKill">—</span>
+            <button id="setResetBtn" class="reject" style="display:none; min-height:36px; margin-left:10px; padding:4px 12px">Reset</button></span></div>
           <div class="kv"><span class="k">Stores</span><span class="v">3 sandbox test stores (localhost)</span></div>
           <div class="kv"><span class="k">Payments</span><span class="v">Sandbox fake card only — real payment impossible</span></div>
           <p class="sub" style="margin-top:10px">Theme changes apply instantly and are
-          remembered after refresh. Use the Light / Dark / System switch in the
+          remembered after refresh. The same switch also lives in the
           sidebar (bottom left).</p>
         </div>
         <div class="card"><h3>How CartPilot stays safe</h3>
@@ -409,11 +426,10 @@ function applyTheme(mode) {
      window.matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   document.documentElement.setAttribute('data-theme-mode', mode);
-  document.querySelectorAll('#themebar button').forEach(b =>
+  document.querySelectorAll('#themebar button, #themebar2 button').forEach(b =>
     b.classList.toggle('active', b.dataset.mode === mode));
-  $('setTheme').textContent = mode[0].toUpperCase() + mode.slice(1);
 }
-document.querySelectorAll('#themebar button').forEach(b =>
+document.querySelectorAll('#themebar button, #themebar2 button').forEach(b =>
   b.onclick = () => applyTheme(b.dataset.mode));
 if (window.matchMedia)
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener(
@@ -775,6 +791,13 @@ function render(s) {
   $('setKill').textContent = s.kill_engaged ? 'ON (agent stopped)' : 'Off';
   $('killbanner').classList.toggle('show', !!s.kill_engaged);
   $('resetBtn').style.display = s.kill_engaged && s.web_run ? '' : 'none';
+  $('setResetBtn').style.display = s.kill_engaged && s.web_run ? '' : 'none';
+  const working = !!((s.run_status || {}).running) ||
+    ((s.completion_status || {}).state === 'running');
+  $('typing').style.display = working ? '' : 'none';
+  if (working) $('typingText').textContent =
+    (s.completion_status || {}).state === 'running'
+      ? 'completing your sandbox order…' : 'shopping — watch the steps above…';
 
   if (s.live.run && s.live.run !== chatRun) {
     chatRun = s.live.run;
@@ -850,6 +873,9 @@ $('kill').onclick = async () => {
   refresh();
 };
 $('resetBtn').onclick = async () => {
+  await fetch('/api/reset-kill', { method: 'POST' }); refresh();
+};
+$('setResetBtn').onclick = async () => {
   await fetch('/api/reset-kill', { method: 'POST' }); refresh();
 };
 $('attachBtn').onclick = () => {

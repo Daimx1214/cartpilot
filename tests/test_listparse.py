@@ -71,3 +71,12 @@ def test_filler_verbs_are_stripped():
     assert p.ok
     assert [(i.product, i.quantity) for i in p.items] == [
         ("monitors", 4), ("stands", 2)]
+
+
+def test_dozen_and_colon_forms():
+    p = parse_shopping_list("a dozen USB cables, HDMI cable 2m: 10")
+    assert p.ok
+    assert [(i.product, i.quantity) for i in p.items] == [
+        ("USB cables", 12), ("HDMI cable 2m", 10)]
+    p2 = parse_shopping_list("2 dozen screws")
+    assert p2.ok and p2.items[0].quantity == 24

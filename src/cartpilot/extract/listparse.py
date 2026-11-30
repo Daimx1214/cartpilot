@@ -108,6 +108,13 @@ def parse_shopping_list(text: str) -> ParsedList:
         segment = re.sub(r"^and\s+", "", segment, flags=re.I).strip()
         if not segment:
             continue
+        # "a dozen X" = 12 X; "2 dozen X" = 24 X; "X: 20" is the
+        # colon form of the trailing-quantity pattern.
+        segment = re.sub(r"\ba dozen\b", "12", segment, flags=re.I)
+        segment = re.sub(
+            r"\b(\d+)\s+dozen\b",
+            lambda m: str(int(m.group(1)) * 12), segment, flags=re.I)
+        segment = re.sub(r"^(.+?)\s*:\s*(\d+)$", r"\2 \1", segment)
         qty: int | None = None
         product: str | None = None
         m = _TRAIL_QTY.match(segment)

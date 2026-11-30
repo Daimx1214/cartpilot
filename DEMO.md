@@ -44,6 +44,38 @@ Shot list (what the camera should catch, in order):
    AWAIT_APPROVAL, NOT PAID.
 6. `make audit` — hash chain + run summaries verify OK.
 
+## Flow 1b — the chat shopping flow (the master-prompt demo)
+
+```bash
+CARTPILOT_WEB_RUN=1 python3 -m cartpilot.cli serve   # http://127.0.0.1:8200
+```
+
+Shot list (all in the browser, no terminal after the start):
+1. The chat home page: sidebar (New Shopping, History, Completed
+   Sandbox Orders, Pending Approvals, Cancelled Orders, Activity,
+   Settings), greeting, example chips. Toggle Light/Dark/System —
+   refresh the page: the theme persists.
+2. Type `20 USB-C cable 2m, 10 HDMI cable 2m`, press **Run
+   Shopping**. Chat bubbles narrate each real step; the comparison
+   card shows all three shops' baskets — Shop A wins at $146.00,
+   Shop C excluded (cable stock 0, named).
+3. The approval card: priced basket, subtotal $117.00, shipping
+   $29.00, total $146.00, sandbox notice. Press **APPROVE SANDBOX
+   ORDER** — the completer re-verifies the cart and the card ends
+   with the store's own order ID (`shop-a-ord-NNNN`). Sidebar →
+   Completed Sandbox Orders lists it.
+4. Run again, press **REJECT ORDER** this time: the order is
+   recorded as cancelled, and no completion is possible
+   (Completed stays unchanged; the shop's `/__orders` agrees).
+5. Type a list with no quantity (`HDMI cable`): the exact parser
+   error comes back — nothing is guessed, nothing runs.
+6. Press **Stop Agent** mid-run on a third run: the run halts;
+   reset the kill switch from the banner to continue.
+
+The same flow from the CLI: `cartpilot demo job.yml`, then
+`cartpilot approve --run r_XXXX --decision approved`, then
+`cartpilot complete --run r_XXXX`.
+
 ## Flow 2 — real shops through the shipped path (price-watch)
 
 ```bash
