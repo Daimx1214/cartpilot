@@ -21,6 +21,7 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_file
 
+from .. import db as dbmod
 from ..complete import CompletionRunner
 from ..report.report import decide_approval
 from ..safety.audit import AuditLog
@@ -82,6 +83,21 @@ def create_app(root: Path, web_run: bool | None = None,
     app.config["RUNNER"] = runner
     completion_runner = CompletionRunner(root)
     app.config["COMPLETION_RUNNER"] = completion_runner
+    # Application database (SQLite, in the instance data dir). The
+    # engine's files are mirrored into it by the sync layer; every
+    # history read below is served from SQL. First sync on startup
+    # is also the migration: an existing instance's traces/ and
+    # approvals/ become its database history.
+    import threading
+    db_lock = threading.Lock()
+    db_conn = dbmod.connect(root)
+    app.config["DB_CONN"] = db_conn
+    with db_lock:
+        dbmod.sync_from_files(root, db_conn)
+
+    def db_sync():
+        with db_lock:
+            dbmod.sync_from_files(root, db_conn)
 
     def payload() -> dict:
         data = _state_payload(root)
@@ -140,6 +156,12 @@ def create_app(root: Path, web_run: bool | None = None,
         if request.is_json:
             list_text = (request.get_json(silent=True)
                          or {}).get("list_text")
+        if list_text is not None and not isinstance(list_text, str):
+            return jsonify({"error": "list_text must be a string"}), 400
+        if list_text and len(list_text) > 2000:
+            return jsonify({
+                "error": "shopping list is too long — 2000 characters"
+                         " maximum"}), 400
         if list_text:
             from ..extract.listparse import parse_shopping_list
             parsed = parse_shopping_list(str(list_text))
@@ -173,50 +195,30 @@ def create_app(root: Path, web_run: bool | None = None,
 
     @app.route("/api/runs")
     def runs():
-        runs = sorted({l["run"] for l in _audit_lines(root)})
-        return jsonify(runs)
+        db_sync()
+        with db_lock:
+            return jsonify(dbmod.run_ids_from_db(db_conn))
+
+    @app.route("/api/settings")
+    def settings():
+        """Instance settings + table counts, from the database."""
+        db_sync()
+        with db_lock:
+            return jsonify({
+                "settings": dbmod.get_settings(db_conn),
+                "counts": dbmod.counts_from_db(db_conn)})
 
     @app.route("/api/history")
     def history():
-        """Every past run, merged from traces + approval records -
-        the data behind the chat UI's Shopping History, Completed
-        Sandbox Orders, Pending Approvals and Cancelled Orders.
-        Nothing here is invented: a run appears because its trace
-        or approval file exists."""
-        entries: dict[str, dict] = {}
-        traces = root / "traces"
-        if traces.exists():
-            for f in traces.glob("r_*.json"):
-                data = _read_json(f, None)
-                if not data or "run" not in data:
-                    continue
-                entries[data["run"]] = {
-                    "run": data["run"], "job": data.get("job"),
-                    "outcome": data.get("outcome"),
-                    "events": len(data.get("events", [])),
-                    "approval": None, "completion": None}
-        approvals_dir = root / "approvals"
-        if approvals_dir.exists():
-            for f in approvals_dir.glob("r_*.json"):
-                rec = _read_json(f, None)
-                if not rec or "run" not in rec:
-                    continue
-                entry = entries.setdefault(rec["run"], {
-                    "run": rec["run"], "job": rec.get("job"),
-                    "outcome": None, "events": 0,
-                    "approval": None, "completion": None})
-                entry["approval"] = {
-                    "status": rec.get("status"),
-                    "winner": rec.get("winner"),
-                    "total": rec.get("total"),
-                    "product": rec.get("product"),
-                    "quantity": rec.get("quantity"),
-                    "items": rec.get("items"),
-                    "subtotal": rec.get("subtotal"),
-                    "shipping": rec.get("shipping")}
-                entry["completion"] = rec.get("completion")
-        return jsonify({"history": sorted(
-            entries.values(), key=lambda e: e["run"], reverse=True)})
+        """Every past run - the data behind the chat UI's Shopping
+        History, Completed Sandbox Orders, Pending Approvals and
+        Cancelled Orders. Served from the SQLite database (the sync
+        layer mirrors the engine's trace/approval records into it);
+        nothing here is invented: a run appears because its record
+        exists."""
+        db_sync()
+        with db_lock:
+            return jsonify({"history": dbmod.history_from_db(db_conn)})
 
     @app.route("/api/complete/<run>", methods=["POST"])
     def complete(run):
@@ -314,6 +316,17 @@ def create_app(root: Path, web_run: bool | None = None,
                 record["completion_started"] = False
                 record["completion_note"] = str(exc)
         return jsonify(record)
+
+    # API routes always answer with a JSON error body — never an
+    # HTML error page or a bare 500.
+    @app.errorhandler(404)
+    @app.errorhandler(405)
+    @app.errorhandler(500)
+    def api_errors(err):
+        if request.path.startswith(("/api/", "/approvals/")):
+            code = getattr(err, "code", 500)
+            return jsonify({"error": f"{code} {err.name}"}), code
+        return err
 
     return app
 
