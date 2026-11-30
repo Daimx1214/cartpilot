@@ -294,7 +294,20 @@ The weaknesses this pass set out to close, and what actually happened:
   today' wrong picks per model became safe no-picks. Loaded
   (the full 40 trials, completed this time): qwen3-base 1/20
   correct, looptor-tuned 3/20, zero wrong picks — under that
-  load rung 5 still mostly abstains.** The pre-patch record is
+  load rung 5 still mostly abstains.** A further fix then gave the model deterministic
+  help (commit 0501c87): it is shown only candidates that already
+  pass the plausibility rules, with element context and the page
+  product named, chrome excluded, and a post-pick chrome
+  verification. Re-measured on that code (Nov 30, 2026), THREE
+  configurations - qwen3-base, looptor-tuned and qwen3-4b -
+  ALL scored 60/60 correct with ZERO wrong picks; the adopted
+  configuration is the shipped default qwen3-base (tie broken
+  on speed/footprint, recorded in the doc), and its loaded
+  re-run scored 5/40 correct, zero wrong. The doc also states
+  the caveat plainly: the filtering leaves the target as the
+  only plausible content candidate on these pages, so 60/60
+  proves end-to-end reach with zero wrong picks, not
+  unfiltered model search. The pre-patch record is
   preserved in `evidence/rung5-prepatch-2026-11-29.md` and in
   the doc's history; earlier single-page samples (15/15 idle;
   2/5 and 4/5, then 3/5 and 4/5, under load) recorded zero wrong
@@ -342,17 +355,23 @@ The weaknesses this pass set out to close, and what actually happened:
   intent, code builds the selector, and every use is gated and
   written to the audit log before it runs. It is off by default
   (mock provider). Measured live on this machine over four test
-  pages (three rounds of five trials per model per page,
-  `docs/rung5-measurement.md`): on the patched code, 15/60
-  correct picks per model with ZERO wrong picks — perfect on the
-  one page shape it was first measured on, safe no-picks on the
-  other three, including the page where the pre-patch code made
-  systematically WRONG picks (the "+" quantity button; that
-  failure is what the symbol-only label guard closes, and the
-  pre-patch record is kept in the doc's history). Stated
-  plainly: rung 5 is a narrow, unreliable fallback, not a
-  general solution, and the earlier single-page 15/15 figure
-  does not generalise.
+  pages (three rounds of five trials per configuration per
+  page, `docs/rung5-measurement.md`): on the current
+  deterministic-help code, all three measured configurations
+  (qwen3-base, looptor-tuned, qwen3-4b) scored 60/60 correct
+  picks with ZERO wrong picks; on the previous guard-patched
+  code the same rig scored 15/60 per model with zero wrong,
+  and pre-patch it made systematically WRONG picks (the "+"
+  quantity button; the symbol-only label guard closed that
+  hole, and the deterministic help - plausible-only candidates
+  with context, chrome excluded - is what raised correct
+  picks). Stated plainly: the 60/60 is real but narrow - the
+  filtering leaves the target as the only plausible content
+  candidate on these pages, so it proves end-to-end reach
+  with zero wrong picks, not unfiltered model search; under
+  heavy CPU load the adopted configuration still mostly
+  abstains (5/40 correct, zero wrong). Rung 5 remains an
+  advisory fallback, not a general solution.
   Deterministic rungs 1–4 still carry every control in the
   sandbox, including Shop C's rotating button labels, and when
   rung 5 cannot help the ladder gives up cleanly rather than

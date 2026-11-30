@@ -59,34 +59,38 @@ AWAIT_APPROVAL, evidence `evidence/realworld/SHIPPED_PATH_RUN.md`).
   validated and written to the audit log before use. Rung 5 is
   implemented (numbered inventory, schema-validated pick,
   code-built selector, gated, audit-logged) and off by default.
-  Measured live on Nov 29, 2026 (`docs/rung5-measurement.md`),
-  with temperature 0, thinking disabled (Qwen3's default thinking
-  mode collapsed its JSON answers to empty objects), a majority of
-  three calls required, a 60 s call timeout, and a post-pick
-  plausibility check that also refuses any pick whose visible
-  label carries no word (symbol/number-only labels). The current
-  measurement spans FOUR pages rungs 1–4 cannot solve (three
-  rounds of five trials per model per page, idle) on the
-  patched code: both models scored 15/60 correct in total —
-  15/15 on the original 'Snag this deal' page, 0/15 with all
-  no-picks on the other three pages — and ZERO wrong picks.
-  The pre-patch measurement had the same 15/60 correct but 15
-  WRONG picks per model on 'Own it today', where both models
-  majority-picked the "+" quantity button and the plausibility
-  check had no conflicting phrase to reject in a symbol-only
-  label; the guard closes exactly that hole, and the pre-patch
-  record is preserved in the doc's history and in
-  `evidence/rung5-prepatch-2026-11-29.md`. Earlier single-page
-  samples recorded zero wrong picks (15/15 idle; 2/5, 4/5 and
-  later 3/5, 4/5 under load, all misses no-picks); the broader
-  sample shows that does not generalise. The multi-page loaded
-  re-run on patched code completed the full 40 trials (a VM
-  restart cut it at 31; it was resumed the same day under the
-  identical load protocol): qwen3-base 1/20 correct,
-  looptor-tuned 3/20, zero wrong picks under load.
-  The claim is these measurements, nothing broader (history kept
-  in `docs/rung5-measurement.md`). Deterministic rungs 1–4 carry
-  every sandbox control.
+  Measured live (`docs/rung5-measurement.md`), most recently on
+  Nov 30, 2026, with temperature 0, thinking disabled (Qwen3's
+  default thinking mode collapsed its JSON answers to empty
+  objects), a majority of three calls required, a 60 s call
+  timeout, and post-pick plausibility validation. The provider
+  now gives the model deterministic help (commit 0501c87): the
+  model is shown only candidates that already pass the pick
+  plausibility rules (which include the symbol-only label
+  guard), with element context and the page product named in
+  the prompt; site chrome is excluded for a purchase intent
+  while a content candidate exists, and a post-pick verification
+  refuses a chrome pick. On the FOUR pages rungs 1-4 cannot
+  solve (three rounds of five trials per configuration per
+  page, idle), THREE configurations were measured on this code:
+  qwen3-base (Qwen3-1.7B), looptor-tuned (the LoopTor 1.7B
+  fine-tune) and qwen3-4b (Qwen3-4B) - ALL THREE scored 60/60
+  correct with ZERO wrong picks, up from 15/60 correct (zero
+  wrong) on the guard-patched code and 15/60 with 15 WRONG
+  picks per model pre-patch. The adopted rung-5 configuration
+  is the shipped default, qwen3-base: the three-way tie was
+  broken on speed and footprint (qwen3-4b is ~2x slower per
+  trial for zero measured gain), recorded in the measurement
+  doc. The loaded re-run on the adopted configuration (40
+  trials, the same self-generated load protocol as before)
+  scored 5/40 correct, zero wrong - under that load most calls
+  still time out into safe no-picks. The honest caveat, stated
+  in the doc: the deterministic filtering leaves the target as
+  the only plausible content candidate on these pages, so
+  60/60 proves end-to-end reach plus zero wrong picks, not
+  unfiltered model search. The claim is these measurements,
+  nothing broader (full history in `docs/rung5-measurement.md`).
+  Deterministic rungs 1-4 carry every sandbox control.
 - **Keenable (B34):** if a product cannot be found in a supplier's own
   search, the agent may consult the Keenable search API once for a
   lead, using `KEENABLE_API_KEY` read from the local `.env` (never
