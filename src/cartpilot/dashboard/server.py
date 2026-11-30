@@ -15,6 +15,7 @@ a file from elsewhere on disk.
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -71,16 +72,64 @@ def _state_payload(root: Path) -> dict:
             "audit_tail": _audit_lines(root)[-30:]}
 
 
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def _cors_origins_from_env() -> list[str]:
+    raw = os.environ.get("CARTPILOT_CORS_ORIGINS", "")
+    return [o.strip() for o in raw.split(",") if o.strip()]
+
+
 def create_app(root: Path, web_run: bool | None = None,
-               runner: DemoRunner | None = None) -> Flask:
+               runner: DemoRunner | None = None,
+               api_only: bool | None = None,
+               cors_origins: list[str] | None = None) -> Flask:
     root = Path(root)
     if web_run is None:
         web_run = web_run_enabled()
     if runner is None:
         runner = DemoRunner(root)
+    # Split deployment: with CARTPILOT_API_ONLY=1 this process serves
+    # ONLY the API (+ screenshot frames); the dashboard pages live on
+    # a separate static host and call this API cross-origin. CORS is
+    # an explicit allowlist (CARTPILOT_CORS_ORIGINS, comma-separated)
+    # — never a wildcard: only the real frontend origin gets in.
+    if api_only is None:
+        api_only = _env_flag("CARTPILOT_API_ONLY")
+    if cors_origins is None:
+        cors_origins = _cors_origins_from_env()
     app = Flask(__name__)
     app.config["WEB_RUN"] = web_run
+    app.config["API_ONLY"] = api_only
+    app.config["CORS_ORIGINS"] = cors_origins
     app.config["RUNNER"] = runner
+
+    if cors_origins:
+        @app.before_request
+        def _cors_preflight():
+            if request.method == "OPTIONS" and \
+                    request.headers.get("Origin") in cors_origins:
+                resp = app.make_default_options_response()
+                resp.headers["Access-Control-Allow-Origin"] = \
+                    request.headers["Origin"]
+                resp.headers["Access-Control-Allow-Methods"] = \
+                    "GET, POST, OPTIONS"
+                resp.headers["Access-Control-Allow-Headers"] = \
+                    "Content-Type"
+                resp.headers["Access-Control-Max-Age"] = "600"
+                resp.headers["Vary"] = "Origin"
+                return resp
+            return None
+
+        @app.after_request
+        def _cors_headers(resp):
+            origin = request.headers.get("Origin")
+            if origin and origin in cors_origins:
+                resp.headers["Access-Control-Allow-Origin"] = origin
+                resp.headers["Vary"] = "Origin"
+            return resp
     completion_runner = CompletionRunner(root)
     app.config["COMPLETION_RUNNER"] = completion_runner
     # Application database (SQLite, in the instance data dir). The
@@ -108,19 +157,32 @@ def create_app(root: Path, web_run: bool | None = None,
                                      if web_run else None)
         return data
 
-    @app.route("/")
-    def index():
-        return (HERE / "index.html").read_text()
+    if not api_only:
+        # Same-origin mode (local use, tests): this process also
+        # serves the pages. In the split deployment these routes do
+        # not exist at all — the static frontend host serves them.
+        @app.route("/")
+        def index():
+            return (HERE / "index.html").read_text()
 
-    @app.route("/monitor")
-    def monitor():
-        # The original engineer-facing live monitor, unchanged - the
-        # friendly chat page at / links here as "Technical monitor".
-        return (HERE / "monitor.html").read_text()
+        @app.route("/monitor")
+        def monitor():
+            # The original engineer-facing live monitor, unchanged -
+            # the friendly chat page at / links here as
+            # "Technical monitor".
+            return (HERE / "monitor.html").read_text()
 
-    @app.route("/replay")
-    def replay():
-        return (HERE / "replay.html").read_text()
+        @app.route("/replay")
+        def replay():
+            return (HERE / "replay.html").read_text()
+
+        @app.route("/config.js")
+        def config_js():
+            # Frontend configuration: same-origin default (empty API
+            # base). The static deployment ships its own config.js
+            # pointing at the API backend's public URL.
+            return Response((HERE / "config.js").read_text(),
+                            mimetype="text/javascript")
 
     @app.route("/api/state")
     def state():
@@ -318,12 +380,13 @@ def create_app(root: Path, web_run: bool | None = None,
         return jsonify(record)
 
     # API routes always answer with a JSON error body — never an
-    # HTML error page or a bare 500.
+    # HTML error page or a bare 500. In API-only mode that holds for
+    # every route: there are no pages here to fall back to.
     @app.errorhandler(404)
     @app.errorhandler(405)
     @app.errorhandler(500)
     def api_errors(err):
-        if request.path.startswith(("/api/", "/approvals/")):
+        if api_only or request.path.startswith(("/api/", "/approvals/")):
             code = getattr(err, "code", 500)
             return jsonify({"error": f"{code} {err.name}"}), code
         return err
