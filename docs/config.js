@@ -1,7 +1,16 @@
 // CartPilot frontend configuration — the ONLY file that knows
 // where the API lives. These pages are static files in this
 // repo's docs/ folder, served by GitHub Pages; the API-only
-// backend runs elsewhere and its public tunnel URL changes on
-// restart — when it does, update CARTPILOT_API_BASE here and
-// push; nothing else changes.
-window.CARTPILOT_API_BASE = "https://edb41191acf4e5.app.lhr.life";
+// backend runs elsewhere behind a free tunnel whose URL changes
+// whenever the tunnel restarts.
+//
+// The pages fetch this file at runtime with cache:'no-store'
+// (GitHub Pages serves it with Cache-Control: max-age=600, and a
+// cached copy once pinned browsers to dead tunnel URLs), then
+// fail over across the bases below: a base counts only when it
+// returns a real API response, never a tunnel error/warning page.
+// The watchdog keeps the FIRST entry pointed at the live tunnel.
+window.CARTPILOT_API_BASES = [
+  "https://462af023283c30.app.lhr.life"
+];
+window.CARTPILOT_API_BASE = window.CARTPILOT_API_BASES[0];
