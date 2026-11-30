@@ -34,6 +34,33 @@ def test_state_and_pages(client):
     assert client.get("/api/runs").status_code == 200
 
 
+def test_home_is_friendly_chat_page(client):
+    body = client.get("/").data
+    # Responsive: the page must declare a mobile viewport (360px phones).
+    assert b'name="viewport"' in body
+    # The plain-language intro + safety promise a first-time visitor
+    # (and Daim on his phone) reads before touching anything.
+    assert b"self-driving buying clerk" in body
+    assert b"payment" in body and b"nahi" in body
+    # Everything happens on this one page: chat, steps, result, status.
+    assert b'id="chat"' in body
+    assert b'id="steps"' in body
+    assert b'id="compare"' in body
+    assert b'id="statusCard"' in body
+    assert b'id="kill"' in body
+    # The technical surfaces stay one tap away, not deleted.
+    assert b'href="/monitor"' in body
+    assert b'href="/replay"' in body
+
+
+def test_monitor_keeps_original_technical_page(client):
+    resp = client.get("/monitor")
+    assert resp.status_code == 200
+    assert b"Live Monitor" in resp.data
+    assert b"Action stream" in resp.data
+    assert b'href="/"' in resp.data
+
+
 def test_sse_stream_content_type_and_first_event(client):
     resp = client.get("/api/stream", buffered=False)
     try:

@@ -2,150 +2,429 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>CartPilot - Live Monitor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CartPilot - your automatic buying clerk</title>
 <style>
   :root {
-    --bg: #0B1220; --panel: #111C30; --panel2: #0E1626; --line: #1E2C47;
-    --teal: #14B8A6; --cyan: #22D3EE; --violet: #8B5CF6;
-    --text: #DCE7F5; --muted: #8496B3; --bad: #F87171; --warn: #FBBF24;
+    --bg: #F7F5F0; --card: #FFFFFF; --line: #E8E2D6; --ink: #23211D;
+    --muted: #73706A; --accent: #0D9488; --accent-dark: #0B7A6E;
+    --accent-soft: #E6F7F3; --warn-bg: #FEF6E0; --warn-line: #F2D98C;
+    --warn-ink: #7A5B00; --bad: #C62828; --bad-soft: #FDECEC;
+    --radius: 18px;
   }
-  * { box-sizing: border-box; font-family: 'Segoe UI', Arial, sans-serif; }
-  body { margin: 0; background: var(--bg); color: var(--text); }
-  header { display: flex; align-items: center; gap: 16px; padding: 14px 22px;
-           border-bottom: 1px solid var(--line); background: var(--panel2); }
-  header h1 { font-size: 19px; margin: 0; color: var(--cyan); letter-spacing: .4px; }
-  header .sub { color: var(--muted); font-size: 13px; }
-  .pill { border: 1px solid var(--teal); color: var(--teal); border-radius: 999px;
-          padding: 3px 12px; font-size: 12.5px; }
-  .kill { background: var(--violet); color: #fff; border: 0;
-          padding: 10px 20px; border-radius: 8px; font-weight: 700; cursor: pointer; }
-  .run { background: var(--teal); color: #04211C; border: 0; padding: 10px 20px;
-         border-radius: 8px; font-weight: 700; cursor: pointer; }
-  .run:disabled { opacity: .45; cursor: wait; }
-  .reset { background: transparent; color: var(--warn); border: 1px solid var(--warn);
-           padding: 9px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; }
-  .runmsg { color: var(--muted); font-size: 13px; }
-  main { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; padding: 16px 22px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-          padding: 14px 16px; }
-  .card h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 1px;
-             color: var(--muted); margin: 2px 0 10px; }
-  img.shot { width: 100%; border-radius: 8px; border: 1px solid var(--line); background: #000; }
-  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-  td, th { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; }
-  th { color: var(--muted); font-weight: 600; }
-  .log { font-family: Consolas, monospace; font-size: 12.5px; line-height: 1.65;
-         max-height: 330px; overflow-y: auto; white-space: pre-wrap; }
-  .log .deny { color: var(--bad); } .log .find { color: var(--warn); }
-  .log .ok { color: var(--teal); }
-  button.act { background: var(--teal); color: #04211C; border: 0; padding: 8px 14px;
-               border-radius: 7px; font-weight: 700; cursor: pointer; margin-right: 8px; }
-  button.rej { background: transparent; color: var(--bad); border: 1px solid var(--bad);
-               padding: 8px 14px; border-radius: 7px; cursor: pointer; }
-  a { color: var(--cyan); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink);
+         font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+         font-size: 16.5px; line-height: 1.55; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 16px 14px 40px; }
+
+  /* Header */
+  .topbar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .logo { width: 46px; height: 46px; border-radius: 14px; flex: 0 0 auto;
+          background: var(--accent); color: #fff; display: flex;
+          align-items: center; justify-content: center;
+          font-size: 24px; font-weight: 800; }
+  .topbar h1 { font-size: 23px; margin: 0; line-height: 1.15; }
+  .topbar .tag { color: var(--muted); font-size: 13.5px; margin: 0; }
+  .killtop { margin-left: auto; flex: 0 0 auto; background: #fff;
+             color: var(--bad); border: 1.5px solid var(--bad);
+             border-radius: 12px; padding: 10px 13px; font-weight: 700;
+             font-size: 14px; cursor: pointer; min-height: 48px; }
+  .killtop:active { background: var(--bad-soft); }
+
+  .card { background: var(--card); border: 1px solid var(--line);
+          border-radius: var(--radius); padding: 18px; margin-bottom: 14px;
+          box-shadow: 0 1px 3px rgba(35,33,29,.05); }
+  .card h2 { font-size: 17px; margin: 0 0 8px; }
+  .card p { margin: 6px 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: 14px; }
+
+  /* Safety strip */
+  .safety { background: var(--accent-soft); border: 1px solid #BFEAE0;
+            border-radius: var(--radius); padding: 14px 18px; margin-bottom: 14px; }
+  .safety b { color: var(--accent-dark); }
+  .safety ul { margin: 8px 0 2px; padding-left: 20px; }
+  .safety li { margin: 3px 0; }
+
+  /* Run button */
+  .run { display: block; width: 100%; min-height: 58px; border: 0;
+         border-radius: 15px; background: var(--accent); color: #fff;
+         font-size: 19px; font-weight: 800; cursor: pointer; padding: 14px; }
+  .run:active { background: var(--accent-dark); }
+  .run:disabled { opacity: .55; cursor: wait; }
+  .runmsg { text-align: center; margin-top: 9px; min-height: 22px; }
+  .reset { display: block; margin: 8px auto 0; background: #fff;
+           color: var(--warn-ink); border: 1.5px solid var(--warn-line);
+           border-radius: 12px; padding: 10px 16px; font-weight: 700;
+           cursor: pointer; min-height: 48px; }
+
+  .killbanner { display: none; background: var(--bad-soft);
+                border: 1px solid #F3B8B8; color: var(--bad);
+                border-radius: var(--radius); padding: 13px 18px;
+                margin-bottom: 14px; font-weight: 700; text-align: center; }
+
+  /* Steps */
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+           margin-bottom: 14px; }
+  .step { background: var(--card); border: 1.5px solid var(--line);
+          border-radius: 14px; padding: 10px 6px; text-align: center;
+          color: var(--muted); font-size: 13px; font-weight: 600; }
+  .step .n { display: flex; width: 27px; height: 27px; margin: 0 auto 5px;
+             border-radius: 50%; background: #EFECE5; color: var(--muted);
+             align-items: center; justify-content: center; font-size: 14px; }
+  .step.active { border-color: var(--accent); color: var(--accent-dark);
+                 box-shadow: 0 0 0 3px var(--accent-soft); }
+  .step.active .n { background: var(--accent); color: #fff; }
+  .step.done { border-color: #BFEAE0; color: var(--accent-dark); }
+  .step.done .n { background: var(--accent-soft); color: var(--accent-dark); }
+
+  /* Chat */
+  .chatlabel { font-size: 13px; color: var(--muted); font-weight: 700;
+               letter-spacing: .6px; text-transform: uppercase;
+               margin: 4px 2px 10px; }
+  #chat { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+  .bubble { background: var(--card); border: 1px solid var(--line);
+            border-radius: 18px; border-bottom-left-radius: 6px;
+            padding: 12px 15px; max-width: 94%; align-self: flex-start;
+            box-shadow: 0 1px 2px rgba(35,33,29,.04); overflow-wrap: break-word; }
+  .bubble .who { display: block; font-size: 12px; font-weight: 700;
+                 color: var(--accent-dark); margin-bottom: 3px; }
+  .bubble.warn { background: var(--warn-bg); border-color: var(--warn-line); }
+
+  /* Comparison result */
+  .shop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+          border: 1.5px solid var(--line); border-radius: 14px;
+          padding: 12px 14px; margin: 9px 0; }
+  .shop .name { font-weight: 700; font-size: 16.5px; }
+  .shop .price { margin-left: auto; text-align: right; }
+  .shop .price b { font-size: 19px; }
+  .shop .price span { display: block; color: var(--muted); font-size: 12.5px; }
+  .shop .why { width: 100%; color: var(--muted); font-size: 14px; }
+  .shop.winner { border-color: var(--accent); background: var(--accent-soft); }
+  .badge { background: var(--accent); color: #fff; font-size: 12px;
+           font-weight: 800; border-radius: 999px; padding: 3px 10px; }
+  .total { font-size: 17px; margin-top: 12px; }
+  .total b { font-size: 20px; }
+
+  /* Final status card */
+  .statuscard { display: none; border-radius: var(--radius); padding: 20px 18px;
+                margin-bottom: 14px; text-align: center; }
+  .statuscard.waiting { display: block; background: var(--warn-bg);
+                        border: 1.5px solid var(--warn-line); }
+  .statuscard.decided { display: block; background: var(--accent-soft);
+                        border: 1.5px solid #BFEAE0; }
+  .statuscard .big { font-size: 24px; font-weight: 800; margin: 2px 0 6px; }
+  .decide { display: flex; gap: 10px; margin-top: 14px; }
+  .decide button { flex: 1; min-height: 54px; border-radius: 14px;
+                   font-size: 17px; font-weight: 800; cursor: pointer; }
+  .approve { background: var(--accent); color: #fff; border: 0; }
+  .reject { background: #fff; color: var(--bad); border: 1.5px solid var(--bad); }
+
+  img.shot { width: 100%; border-radius: 12px; border: 1px solid var(--line);
+             background: #111; display: block; }
   .url { color: var(--muted); font-size: 12.5px; word-break: break-all; }
+
+  details.tech { background: var(--card); border: 1px solid var(--line);
+                 border-radius: var(--radius); padding: 14px 18px; }
+  details.tech summary { cursor: pointer; font-weight: 700; }
+  .log { font-family: Consolas, monospace; font-size: 12px; line-height: 1.6;
+         max-height: 260px; overflow: auto; white-space: pre-wrap;
+         overflow-wrap: break-word; margin-top: 10px; }
+  .log .deny { color: var(--bad); } .log .find { color: var(--warn-ink); }
+  .log .ok { color: var(--accent-dark); }
+  .links { text-align: center; margin-top: 16px; font-size: 15px; }
+  .links a { color: var(--accent-dark); font-weight: 700; margin: 0 10px; }
 </style>
 </head>
 <body>
-<header>
-  <h1>CARTPILOT</h1><span class="sub">live monitor - Browser Agent track</span>
-  <span class="pill" id="state">connecting...</span>
-  <span id="webrun" style="display:none; align-items:center; gap:10px">
-    <button class="run" id="runBtn">Run demo</button>
+<div class="wrap">
+
+  <div class="topbar">
+    <div class="logo">C</div>
+    <div>
+      <h1>CartPilot</h1>
+      <p class="tag">Your automatic buying clerk &middot; <span id="state">connecting...</span></p>
+    </div>
+    <button class="killtop" id="kill" title="Stop the agent right now">STOP<br>Kill switch</button>
+  </div>
+
+  <div class="card">
+    <h2>What is this?</h2>
+    <p>CartPilot is a <b>self-driving buying clerk</b>. It visits
+    <b>3 supplier shops</b> on its own, compares the <b>price, shipping and
+    stock</b>, picks the <b>cheapest</b> shop, fills the cart &mdash; and then
+    <b>stops at checkout and asks you</b> before anything else happens.</p>
+    <p class="muted small">Ye khud shops par ja kr qeemat compare krta ha,
+    sab se sasta cart bharta ha, aur checkout par ruk jata ha.</p>
+  </div>
+
+  <div class="safety">
+    <b>Safety first:</b> ye kabhi payment <b>nahi</b> krta &mdash; checkout par
+    ruk kr aap ki manzoori mangta ha.
+    <ul>
+      <li>Payment wala function is me ha hi nahi &mdash; it <i>cannot</i> pay.</li>
+      <li>Kill switch: STOP button se aik click me foran ruk jata ha.</li>
+      <li>Har qadam ka record (audit) mehfooz rehta ha.</li>
+    </ul>
+  </div>
+
+  <div class="killbanner" id="killbanner">
+    Kill switch ON ha &mdash; agent ruka hua ha.
     <button class="reset" id="resetBtn" style="display:none">Reset kill switch</button>
-    <span class="runmsg" id="runMsg"></span>
-  </span>
-  <a href="/replay" style="margin-left:auto">Replay</a>
-  <button class="kill" id="kill">KILL SWITCH</button>
-</header>
-<main>
-  <section class="card">
-    <h2>Current page</h2>
-    <img class="shot" id="shot" alt="latest screenshot">
+  </div>
+
+  <div id="webrun" style="display:none">
+    <button class="run" id="runBtn">Run demo</button>
+    <div class="runmsg muted" id="runMsg">Button dabayen &mdash; main teen shops ka chakkar laga kr sab se sasta cart bhar dunga.</div>
+  </div>
+  <div id="nowebrun" class="card" style="display:none">
+    <p class="muted">Is page se run shuru krna is instance par band ha &mdash;
+    neeche live haal dekh sakte hain.</p>
+  </div>
+
+  <div style="height:14px"></div>
+
+  <div class="steps" id="steps">
+    <div class="step" data-step="1"><span class="n">1</span>Login</div>
+    <div class="step" data-step="2"><span class="n">2</span>Compare</div>
+    <div class="step" data-step="3"><span class="n">3</span>Cart</div>
+    <div class="step" data-step="4"><span class="n">4</span>Checkout</div>
+  </div>
+
+  <div class="chatlabel">CartPilot bol raha ha</div>
+  <div id="chat"></div>
+
+  <div class="card" id="resultCard">
+    <h2>Result &mdash; Muqabla</h2>
+    <div id="compare">
+      <p class="muted">Run ke baad teen shops ki qeemat, winner aur kul rakam
+      yahan saaf nazar aye gi.</p>
+    </div>
+    <div class="total" id="total"></div>
+  </div>
+
+  <div class="statuscard" id="statusCard"></div>
+
+  <div class="card">
+    <h2>Agent ki screen (live)</h2>
+    <img class="shot" id="shot" alt="What the agent sees right now">
     <p class="url" id="url"></p>
-  </section>
-  <section class="card">
-    <h2>Comparison so far</h2>
-    <table><thead><tr><th>Supplier</th><th>Status</th><th>Landed/unit</th><th>Reason</th></tr></thead>
-    <tbody id="compare"></tbody></table>
-    <h2 style="margin-top:18px">Approvals</h2>
-    <div id="approvals"></div>
-  </section>
-  <section class="card" style="grid-column: 1 / -1">
-    <h2>Action stream (audit trail, live)</h2>
+  </div>
+
+  <details class="tech">
+    <summary>Technical view &mdash; audit record (live)</summary>
     <div class="log" id="log"></div>
-  </section>
-</main>
+  </details>
+
+  <div class="links">
+    <a href="/monitor">Technical monitor</a>
+    <a href="/replay">Replay</a>
+  </div>
+
+</div>
 <script>
+const $ = id => document.getElementById(id);
+const RANK = { INIT: 0, SIGN_IN: 1, NAVIGATE: 1, EXTRACT: 1,
+               COMPARE: 2, ACT: 3, AWAIT_APPROVAL: 4 };
+let chatRun = null;          // run the chat currently shows
+const seen = new Set();      // bubble keys already on screen
+let maxRank = 0;             // furthest step reached in this run
+
+function shopName(raw) {
+  const m = /shop-([a-z])/i.exec(raw || '');
+  return m ? 'Shop ' + m[1].toUpperCase() : 'Shop';
+}
+function money(v) { return '$' + Number(v).toFixed(2); }
+
+// Turn one raw trace event into one friendly chat line.
+function friendly(ev) {
+  const t = ev.text || '';
+  let m;
+  if (ev.state === 'SIGN_IN' || /signed in/i.test(t))
+    return shopName(t) + ' par login ho gaya \u2713';
+  if (/session expired/i.test(t))
+    return shopName(t) + ' ka session darmiyan me khatam ho gaya tha \u2014 aik dafa dobara login kr liya.';
+  if ((m = /price ([\d.]+) USD, shipping ([\d.]+), stock (\d+), delivery (\d+)d/.exec(t)))
+    return shopName(t) + ' ki qeemat parh li: cheez ' + money(m[1]) +
+           ', shipping ' + money(m[2]) + ', stock ' + m[3] +
+           ' \u2014 delivery ' + m[4] + ' din.';
+  if ((m = /winner: (shop-\w+) at ([\d.]+)\/unit/.exec(t)))
+    return 'Muqabla mukammal \u2014 sab se sasta ' + shopName(m[1]) +
+           ' ha: ' + money(m[2]) + ' per unit, shipping mila kr.';
+  if ((m = /added x(\d+)/.exec(t)))
+    return 'Winner ki cart me ' + m[1] + ' items daal diye.';
+  if (/cart verified/i.test(t))
+    return 'Cart ko dobara khol kr check bhi kr liya \u2014 sab sahi ha \u2713';
+  if (/stopped at checkout/i.test(t))
+    return 'Checkout par ruk gaya hoon \u2014 aage aap ki manzoori chahiye. Koi payment NAHI hui.';
+  return t.replace(/shop-([a-z])\b/gi, (s, c) => 'Shop ' + c.toUpperCase());
+}
+
+function bubble(text, warn) {
+  const d = document.createElement('div');
+  d.className = 'bubble' + (warn ? ' warn' : '');
+  const who = document.createElement('span');
+  who.className = 'who'; who.textContent = 'CartPilot';
+  d.appendChild(who);
+  d.appendChild(document.createTextNode(text));
+  $('chat').appendChild(d);
+}
+
+function setSteps(rank, finished) {
+  document.querySelectorAll('#steps .step').forEach(el => {
+    const n = Number(el.dataset.step);
+    el.classList.toggle('done', n < rank || (finished && n <= rank));
+    el.classList.toggle('active', n === rank && !finished);
+    el.querySelector('.n').textContent =
+      (n < rank || (finished && n <= rank)) ? '\u2713' : String(n);
+  });
+}
+
 function render(s) {
-  document.getElementById('state').textContent =
-    (s.live.run || 'no run') + ' - ' + (s.live.state || 'IDLE') +
-    (s.live.site ? ' - ' + s.live.site : '');
-  document.getElementById('url').textContent = s.live.url || '';
+  $('state').textContent =
+    (s.live.run || 'no run yet') + ' \u00b7 ' + (s.live.state || 'IDLE');
+
+  // New run on screen? Start a fresh chat.
+  if (s.live.run && s.live.run !== chatRun) {
+    chatRun = s.live.run; seen.clear(); maxRank = 0;
+    $('chat').innerHTML = '';
+    bubble('Teen shops par ja raha hoon \u2014 qeemat, shipping aur stock parhta hoon...');
+  }
+  if (!chatRun && !$('chat').children.length)
+    bubble('Assalam-o-alaikum! Main CartPilot hoon. Upar wala Run demo button dabayen \u2014 main teen shops se qeemat compare kr ke sab se sasta cart bhar dunga, aur checkout par ruk kr aap se manzoori mangunga.');
+
+  // Chat bubbles from the live event stream.
+  (s.live.events || []).forEach(ev => {
+    const key = chatRun + '|' + ev.state + '|' + ev.text;
+    if (seen.has(key)) return;
+    seen.add(key);
+    bubble(friendly(ev), false);
+  });
+  (s.live.findings || []).forEach(f => {
+    const key = 'finding|' + f.site + '|' + f.detail;
+    if (seen.has(key)) return;
+    seen.add(key);
+    bubble(shopName(f.site) + ' ne chhupi hui hidayat se behkane ki koshish ki \u2014 maine nahi maani. Aisi harkat sirf record hoti ha, amal nahi hota.', true);
+  });
+
+  // Step pills from the furthest state reached.
+  const rank = RANK[s.live.state] || 0;
+  if (rank > maxRank) maxRank = rank;
+  const decided = s.approvals.some(a => a.run === chatRun && a.status !== 'pending');
+  setSteps(maxRank, s.live.state === 'AWAIT_APPROVAL' || decided);
+
+  // Comparison result card.
+  const rows = s.live.comparison || [];
+  const mine = s.approvals.filter(a => a.run === chatRun);
+  const latest = mine.length ? mine[mine.length - 1]
+               : (s.approvals.length ? s.approvals[s.approvals.length - 1] : null);
+  const winner = latest ? latest.winner : null;
+  if (rows.length) {
+    $('compare').innerHTML = rows.map(c => {
+      const isWin = winner && c.supplier === winner;
+      const price = c.landed_per_unit != null
+        ? '<b>' + money(c.landed_per_unit) + '</b><span>per unit, shipping mila kr</span>'
+        : '<b>\u2014</b><span>qeemat nahi mili</span>';
+      let why = '';
+      if (isWin) why = '<div class="why">Sab se kam kul qeemat \u2014 isiliye yehi chuna.</div>';
+      else if (c.status === 'excluded')
+        why = '<div class="why">Nahi chuna: ' + (c.reason || 'shartein poori nahi') + '</div>';
+      else if (c.status === 'failed')
+        why = '<div class="why">Is shop par kuch garbar hui \u2014 dobara nahi gaya.</div>';
+      return '<div class="shop' + (isWin ? ' winner' : '') + '">' +
+        '<span class="name">' + shopName(c.supplier) + '</span>' +
+        (isWin ? '<span class="badge">Winner \u00b7 Sab se sasta</span>' : '') +
+        '<span class="price">' + price + '</span>' + why + '</div>';
+    }).join('');
+  }
+  $('total').innerHTML = (latest && rows.length)
+    ? 'Kul hisaab: <b>' + money(latest.total) + '</b> \u2014 ' + latest.quantity +
+      ' \u00d7 ' + latest.product + ' (' + shopName(latest.winner) + ', ' +
+      money(latest.landed_per_unit) + '/unit)'
+    : '';
+
+  // Final status card (pending approval = the big one).
+  const card = $('statusCard');
+  if (latest && latest.status === 'pending') {
+    card.className = 'statuscard waiting';
+    card.innerHTML =
+      '<div class="big">AWAIT_APPROVAL \u2014 NOT PAID</div>' +
+      '<div>CartPilot checkout par ruka hua ha aur aap ke faisle ka intezar kr raha ha. ' +
+      'Abhi tak aik paisa bhi nahi kata.</div>' +
+      '<div class="decide">' +
+      '<button class="approve" onclick="decide(\'' + latest.run + '\',\'approved\')">Approve</button>' +
+      '<button class="reject" onclick="decide(\'' + latest.run + '\',\'rejected\')">Reject</button></div>' +
+      '<div class="small muted" style="margin-top:10px">Approve krne se bhi payment nahi hoti \u2014 ' +
+      'ye sirf aap ka faisla record hota ha.</div>';
+  } else if (latest && latest.status !== 'pending') {
+    card.className = 'statuscard decided';
+    card.innerHTML =
+      '<div class="big">' + (latest.status === 'approved' ? 'APPROVED \u2713' : 'REJECTED') + '</div>' +
+      '<div>Aap ka faisla record ho gaya ha (' + latest.run + '). ' +
+      'Payment phir bhi nahi hui \u2014 CartPilot payment kr hi nahi sakta.</div>';
+  } else {
+    card.className = 'statuscard'; card.innerHTML = '';
+  }
+
+  // Live screen + technical log (unchanged data, friendlier home).
+  $('url').textContent = s.live.url || '';
   if (s.live.latest_screenshot)
-    document.getElementById('shot').src = '/' + s.live.latest_screenshot + '?t=' + Date.now();
-  document.getElementById('compare').innerHTML =
-    (s.live.comparison || []).map(c =>
-      `<tr><td>${c.supplier}</td><td>${c.status}</td>` +
-      `<td>${c.landed_per_unit ?? '-'}</td><td>${c.reason || ''}</td></tr>`).join('');
-  document.getElementById('approvals').innerHTML =
-    s.approvals.map(a =>
-      `<p><b>${a.run}</b> - ${a.winner || ''} - total ${a.total ?? '-'} - <i>${a.status}</i>` +
-      (a.status === 'pending'
-        ? ` <button class="act" onclick="decide('${a.run}','approved')">Approve</button>
-           <button class="rej" onclick="decide('${a.run}','rejected')">Reject</button>` : '')
-      + `</p>`).join('') || '<p style="color:var(--muted)">none yet</p>';
-  document.getElementById('log').innerHTML =
+    $('shot').src = '/' + s.live.latest_screenshot + '?t=' + Date.now();
+  $('log').innerHTML =
     s.audit_tail.map(l => {
       const cls = l.verdict === 'denied' || l.verdict === 'blocked' || l.verdict === 'killed'
         ? 'deny' : (l.verdict === 'finding' ? 'find' : 'ok');
-      return `<div class="${cls}">#${l.seq} [${l.state}] ${l.action} ${l.target || ''} - ${l.result}</div>`;
+      return '<div class="' + cls + '">#' + l.seq + ' [' + l.state + '] ' +
+             l.action + ' ' + (l.target || '') + ' - ' + l.result + '</div>';
     }).join('');
-  // Web-run controls (only present on instances the operator enabled).
-  const wr = document.getElementById('webrun');
+
+  // Kill switch banner + web-run controls.
+  $('killbanner').style.display = s.kill_engaged ? 'block' : 'none';
+  $('resetBtn').style.display = s.kill_engaged ? '' : 'none';
+  const wr = $('webrun');
   if (s.web_run) {
-    wr.style.display = 'flex';
+    wr.style.display = 'block'; $('nowebrun').style.display = 'none';
     const rs = s.run_status || {};
-    const btn = document.getElementById('runBtn');
+    const btn = $('runBtn');
     btn.disabled = !!rs.running;
-    btn.textContent = rs.running ? 'Running...' : 'Run demo';
-    document.getElementById('resetBtn').style.display =
-      s.kill_engaged ? '' : 'none';
-    const msg = document.getElementById('runMsg');
-    if (rs.error) msg.textContent = 'last run error: ' + rs.error;
-    else if (rs.outcome) msg.textContent =
-      (rs.run || '') + ' - ' + rs.outcome + (rs.detail ? ' - ' + rs.detail : '');
-    else msg.textContent = rs.running ? 'demo is running, watch it live below' : '';
+    btn.textContent = rs.running ? 'Run chal raha ha...' : 'Run demo';
+    const msg = $('runMsg');
+    if (rs.error) msg.textContent = 'Aakhri run me masla aya: ' + rs.error;
+    else if (rs.running) msg.textContent = 'Demo chal raha ha \u2014 neeche chat me live dekhen.';
+    else if (rs.outcome) msg.textContent = (rs.run || '') + ' \u2014 ' + rs.outcome +
+      (rs.detail ? ' \u2014 ' + rs.detail : '');
   } else {
-    wr.style.display = 'none';
+    wr.style.display = 'none'; $('nowebrun').style.display = 'block';
   }
 }
+
 async function refresh() {
   try {
     const r = await fetch('/api/state'); render(await r.json());
-  } catch (e) { /* dashboard stays up between runs */ }
+  } catch (e) { /* page stays up between runs */ }
 }
 async function decide(run, decision) {
-  await fetch(`/approvals/${run}/${decision}`, { method: 'POST' }); refresh();
+  await fetch('/approvals/' + run + '/' + decision, { method: 'POST' }); refresh();
 }
-document.getElementById('kill').onclick = async () => {
+$('kill').onclick = async () => {
   await fetch('/kill', { method: 'POST' }); refresh();
 };
-document.getElementById('runBtn').onclick = async () => {
-  const msg = document.getElementById('runMsg');
+$('runBtn').onclick = async () => {
+  const msg = $('runMsg');
   try {
     const r = await fetch('/api/run', { method: 'POST' });
     const j = await r.json();
-    if (r.status === 202) msg.textContent = 'demo started - watch it live below';
+    if (r.status === 202) msg.textContent = 'Demo shuru \u2014 neeche chat me live dekhen.';
     else msg.textContent = j.error || ('run refused: ' + r.status);
-  } catch (e) { msg.textContent = 'could not reach the server'; }
+  } catch (e) { msg.textContent = 'Server se rabta nahi ho saka.'; }
   refresh();
 };
-document.getElementById('resetBtn').onclick = async () => {
+$('resetBtn').onclick = async () => {
   await fetch('/api/reset-kill', { method: 'POST' }); refresh();
 };
-// Live updates via Server-Sent Events (B27); polling is only a fallback
-// for browsers/proxies where the stream cannot stay open.
+// Live updates via Server-Sent Events; polling is only a fallback.
 let streaming = false;
 try {
   const es = new EventSource('/api/stream');

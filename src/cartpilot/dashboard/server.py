@@ -91,6 +91,12 @@ def create_app(root: Path, web_run: bool | None = None,
     def index():
         return (HERE / "index.html").read_text()
 
+    @app.route("/monitor")
+    def monitor():
+        # The original engineer-facing live monitor, unchanged - the
+        # friendly chat page at / links here as "Technical monitor".
+        return (HERE / "monitor.html").read_text()
+
     @app.route("/replay")
     def replay():
         return (HERE / "replay.html").read_text()
