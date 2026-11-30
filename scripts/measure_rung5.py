@@ -17,17 +17,26 @@ failure that must never happen) versus safe no-picks.
 
 Usage:
   python3 scripts/measure_rung5.py           idle-machine run (writes the doc)
-  python3 scripts/measure_rung5.py --loaded  one round of five per page/model
-                                             (40 trials) under self-generated
-                                             CPU load; APPENDS its section
+  python3 scripts/measure_rung5.py --loaded  rounds of five per page/model
+                                             under self-generated CPU load;
+                                             APPENDS its section
+  --models=default,looptor-tuned,qwen3-4b    which configs to run
+                                             ("default" = OLLAMA_MODEL
+                                             unset, the provider default)
+  --rounds=N                                 rounds per page (loaded mode:
+                                             2 rounds x 5 x 4 pages = 40
+                                             trials for one adopted config)
 
-The current headline is measured on the PATCHED provider: the
-plausibility check now also refuses any pick whose visible label
-carries no word (symbol/number-only labels), the guard added after
-the first multi-page measurement exposed 15/15 wrong picks of the
-"+" quantity button. The pre-patch measurement is preserved in
-evidence/rung5-prepatch-2026-11-29.md and summarised in the doc's
-history section - it is not the headline any more.
+The current headline is measured on the DETERMINISTIC-HELP code
+(commit 0501c87): the model is shown only candidates that already
+pass the pick plausibility rules, with element context (aria/title,
+page area, nearest heading) and the page product named in the
+prompt; site chrome is excluded for a purchase intent while a
+content candidate exists, and a post-pick verification refuses a
+chrome pick. The symbol-only label guard from the previous fix is
+retained. Earlier measurements (pre-patch and guard-patched) are
+preserved in evidence/ and summarised in the doc's history
+section - they are not the headline any more.
 
 Needs Ollama running with the models installed.
 """
@@ -117,7 +126,27 @@ PAGES = [
 
 TRIALS = 5
 ROUNDS = 3
-MODELS = (None, "looptor-tuned")  # None = provider default (qwen3-base)
+
+
+def _cli_models() -> tuple:
+    for arg in sys.argv[1:]:
+        if arg.startswith("--models="):
+            out = []
+            for tok in arg.split("=", 1)[1].split(","):
+                tok = tok.strip()
+                out.append(None if tok in ("", "default") else tok)
+            return tuple(out)
+    return (None, "looptor-tuned")
+
+
+def _cli_rounds(default: int) -> int:
+    for arg in sys.argv[1:]:
+        if arg.startswith("--rounds="):
+            return int(arg.split("=", 1)[1])
+    return default
+
+
+MODELS = _cli_models()  # None = provider default (qwen3-base)
 
 
 def run_trials(session, model_env: str | None, page_cfg: dict,
@@ -201,6 +230,22 @@ def summarise(all_results: list[dict], trials: int,
 
 HISTORY = """## Measurement history (kept, not overwritten)
 
+- GUARD-PATCHED measurement (2026-11-29, code = symbol-only
+  label guard, commit fea0980; full record preserved in
+  evidence/rung5-guardpatched-2026-11-29.md): four pages, three
+  rounds of five per model per page, idle - BOTH 1.7B models
+  15/60 correct and ZERO wrong picks: the guard converted every
+  former "+" wrong pick into a safe no-pick, but correct picks
+  did not rise, because the models' raw picks kept landing on
+  controls already known to be something else ('Checkout' on
+  the claim/mine pages, the '+' stepper on own) and plausibility
+  refused them all into no-picks. Loaded re-run on that code
+  (the full 40 trials, same load protocol): qwen3-base 1/20,
+  looptor-tuned 3/20, zero wrong. That diagnosis - the model
+  never got to choose among plausible candidates with context -
+  is what the deterministic-help change (commit 0501c87)
+  answers; the headline at the top of this page is the
+  measurement on that code.
 - FIRST multi-page measurement (2026-11-29, PRE-PATCH code - the
   headline this page used to carry; full raw record preserved in
   evidence/rung5-prepatch-2026-11-29.md): four pages, three rounds
@@ -272,7 +317,7 @@ def main() -> int:
                 for _ in range(6)]
             time.sleep(2)
             print(f"loaded mode: load average {os.getloadavg()}", flush=True)
-            rounds = 1
+            rounds = _cli_rounds(1)
         else:
             rounds = ROUNDS
         try:
@@ -287,16 +332,19 @@ def main() -> int:
     today = date.today().isoformat()
     if loaded:
         section = ["",
-                   f"## Loaded re-run, multi-page, PATCHED code ({today})",
+                   f"## Loaded re-run, multi-page, DETERMINISTIC-HELP code ({today})",
                    "",
-                   "One round of five trials per page per model - "
-                   "the full 40 trials - run on the patched "
-                   "provider (symbol-only label guard) while six "
-                   "busy-loop processes loaded this 1.5-CPU VM (the "
-                   "same self-generated load used for the "
-                   "kill-latency measurement). Recorded as-is; "
-                   "compare the idle headline above.", ""]
-        section += summarise(all_results, TRIALS, 1)
+                   f"{rounds} round(s) of five trials per page for "
+                   f"the configuration(s) below - "
+                   f"{len(all_results)} trials in total - run on "
+                   "the deterministic-help provider (commit "
+                   "0501c87; symbol-only label guard retained) "
+                   "while six busy-loop processes loaded this "
+                   "1.5-CPU VM (the same self-generated load "
+                   "protocol used for the previous loaded runs and "
+                   "the kill-latency measurement). Recorded "
+                   "as-is; compare the idle headline above.", ""]
+        section += summarise(all_results, TRIALS, rounds)
         section.append("")
         section.append("| Page | Round | Trial | Model | Outcome | "
                        "Selector | Time |")
@@ -315,15 +363,23 @@ def main() -> int:
     lines = ["# Rung-5 measurement (locator ladder, LLM fallback)", "",
              f"Measured {today} on the build VM with the local "
              "Ollama provider (temperature 0, fixed seed, majority "
-             "of three calls required, 60 s call timeout, post-pick "
-             "plausibility validation INCLUDING the symbol-only "
-             "label guard - this headline is measured on the "
-             "PATCHED code; the pre-patch multi-page measurement "
+             "of three calls required, 60 s call timeout) on the "
+             "DETERMINISTIC-HELP code (commit 0501c87: the model "
+             "is shown only candidates that already pass the pick "
+             "plausibility rules, with element context and the "
+             "page product named in the prompt; site chrome is "
+             "excluded for a purchase intent while a content "
+             "candidate exists, and a post-pick verification "
+             "refuses a chrome pick; the symbol-only label guard "
+             "is retained). THREE configurations measured: "
+             "qwen3-base (Qwen3-1.7B), looptor-tuned (the LoopTor "
+             "1.7B fine-tune) and qwen3-4b (Qwen3-4B). The "
+             "guard-patched measurement this headline supersedes "
              "is in the history below and preserved in full in "
-             "evidence/rung5-prepatch-2026-11-29.md). FOUR product "
-             "pages, three rounds of five trials per model per "
-             "page; the headline is the total with the median "
-             "page-round, never a single best round.", "",
+             "evidence/rung5-guardpatched-2026-11-29.md. FOUR "
+             "product pages, three rounds of five trials per "
+             "model per page; the headline is the total with the "
+             "median page-round, never a single best round.", "",
              "Test pages: four product pages whose buy buttons "
              "carry invented labels ('Snag this deal', 'Claim "
              "yours', 'Make it mine', 'Own it today') - none in any "
