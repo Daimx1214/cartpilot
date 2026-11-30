@@ -11,6 +11,6 @@
 // returns a real API response, never a tunnel error/warning page.
 // The watchdog keeps the FIRST entry pointed at the live tunnel.
 window.CARTPILOT_API_BASES = [
-  "https://69e02c9d2eaf4b.app.lhr.life"
+  "https://d3345a76ac645e.app.lhr.life"
 ];
 window.CARTPILOT_API_BASE = window.CARTPILOT_API_BASES[0];
