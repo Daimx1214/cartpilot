@@ -399,6 +399,15 @@ def create_app(root: Path, web_run: bool | None = None,
             return jsonify({
                 "error": "shopping list is too long — 2000 characters"
                          " maximum"}), 400
+        if list_text is not None and not list_text.strip():
+            # A list field was sent but it is empty: a friendly
+            # user error. (No list field at all is the monitor
+            # page's documented demo-job call and still works.)
+            return jsonify({
+                "error": "the shopping list is empty - type what "
+                         "you need, e.g. '20 USB-C cable 2m'",
+                "errors": ["the shopping list is empty - type what "
+                           "you need, e.g. '20 USB-C cable 2m'"]}), 400
         if list_text:
             from ..extract.listparse import parse_shopping_list
             parsed = parse_shopping_list(str(list_text))

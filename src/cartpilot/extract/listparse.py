@@ -92,11 +92,22 @@ def _qty_value(token: str) -> int | None:
     return _NUMBER_WORDS.get(token)
 
 
+# Filler words that are never part of a product name when they sit
+# at the edge of one - English imperatives plus the Roman-Urdu
+# words buyers actually type ("5 charger lao", "usb cable
+# chahiye"). Only edges are trimmed; the middle is untouched.
+_EDGE_FILLER = ("please", "buy", "order", "get", "add", "bring",
+                "lao", "chahiye", "mangwao", "bhejo", "or", "and")
+
+
 def _clean_product(text: str) -> str:
     text = " ".join(text.strip().strip(".").split())
-    # A trailing "please" or sentence period is not part of the name.
-    text = re.sub(r"\s+please$", "", text, flags=re.I)
-    return text
+    words = text.split()
+    while words and words[0].lower().strip(",") in _EDGE_FILLER:
+        words.pop(0)
+    while words and words[-1].lower().strip(",") in _EDGE_FILLER:
+        words.pop()
+    return " ".join(words)
 
 
 def _check_qty(qty: int, segment: str, errors: list[str]) -> bool:

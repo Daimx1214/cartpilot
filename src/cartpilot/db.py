@@ -207,7 +207,11 @@ def user_for_token(conn: sqlite3.Connection, token: str | None):
     exp = conn.execute(
         "SELECT expires_at FROM sessions WHERE token = ?",
         (token,)).fetchone()["expires_at"]
-    if exp < time.time():
+    try:
+        expired = float(exp) < time.time()
+    except (TypeError, ValueError):
+        expired = True  # an unreadable expiry is an expired session
+    if expired:
         conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
         conn.commit()
         return None
