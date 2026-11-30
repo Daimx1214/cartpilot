@@ -51,7 +51,17 @@ localhost shops only - see `src/cartpilot/webrun.py`); real-shop
 jobs cannot be started from the web. The page can be halted at any
 moment with the **Stop Agent** button (the kill switch), and runs
 can be stepped through afterwards on `/replay`; `/monitor` keeps
-the original engineer-facing live view. `webapp.py` + the root
+the original engineer-facing live view.
+
+**User accounts.** The web UI has simple accounts (sign up / log
+in / log out; passwords are stored only as salted PBKDF2 hashes).
+Every account sees only its own runs, approvals and orders — the
+API enforces this per account, not just the page. Runs recorded
+before accounts existed belong to the built-in demo account.
+**Demo login (a documented sandbox test account, not a secret):**
+email `demo@cartpilot.test`, password `demo1234` — it shows the
+instance's full earlier history. Create your own account instead
+and it starts empty, with only your runs. `webapp.py` + the root
 `Dockerfile` package exactly this instance for a Docker host
 (Hugging Face Spaces layout, port 7860); the Space itself
 activates once the hosting account has the required subscription -
