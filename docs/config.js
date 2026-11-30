@@ -4,4 +4,4 @@
 // backend runs elsewhere and its public tunnel URL changes on
 // restart — when it does, update CARTPILOT_API_BASE here and
 // push; nothing else changes.
-window.CARTPILOT_API_BASE = "https://0fda5aecbd48d8.app.lhr.life";
+window.CARTPILOT_API_BASE = "https://984638b1d7b4bb.app.lhr.life";
