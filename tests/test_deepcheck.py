@@ -168,6 +168,28 @@ def test_other_user_cannot_complete_an_approved_run(root, client):
     assert rec.get("completion") is None  # nothing was started
 
 
+# ---------------- audit chain under two writers ----------------
+
+def test_two_writers_one_audit_file_chain_survives(tmp_path):
+    """Regression (found in the deep check, Nov 30): two processes
+    sharing one root each cached the audit tail at open time, and
+    their interleaved appends chained onto a stale prev_hash -
+    the live chain broke at exactly such a race. Writers now
+    re-adopt the on-disk tail under a file lock before appending."""
+    from cartpilot.safety.audit import AuditLog, verify
+    path = tmp_path / "audit" / "audit.jsonl"
+    w1 = AuditLog(path)
+    w2 = AuditLog(path)  # a second process, opened before w1 writes
+    kw = dict(state="S", site="", url="", target="")
+    w1.write(run="r_1", action="a1", **kw)
+    w2.write(run="r_2", action="a2", **kw)
+    w1.write(run="r_1", action="a3", **kw)
+    w2.write(run="r_2", action="a4", **kw)
+    ok, lines, msg = verify(path)
+    assert lines == 4
+    assert ok, msg
+
+
 # ---------------- hostile run submissions ----------------
 
 def test_run_submission_bad_shapes_are_400(client):

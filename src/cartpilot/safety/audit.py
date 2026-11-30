@@ -55,6 +55,11 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    import fcntl as _fcntl
+except ImportError:  # Windows: no flock; the thread lock still
+    _fcntl = None    # serialises writers within one process.
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -110,6 +115,7 @@ class AuditLog:
         self._lock = threading.Lock()
         self._seq = 0
         self._prev = "GENESIS"
+        self._offset = 0
         self._hmac_key = _hmac_key()
         self.quarantined = 0
         if self.path.exists():
@@ -140,23 +146,59 @@ class AuditLog:
                 self._seq = int(last["seq"])
                 self._prev = last["hash"]
 
+            if good:
+                last = json.loads(good[-1])
+                self._seq = int(last["seq"])
+                self._prev = last["hash"]
+            if self.path.exists():
+                self._offset = self.path.stat().st_size
+
+    def _adopt_foreign_tail(self, fh) -> None:
+        """If another process appended since this writer last
+        looked, adopt its last line as the chain head. Without
+        this, two processes sharing one root each chain onto the
+        tail they saw at open time and their interleaved appends
+        break the chain (observed live, Nov 30 2026: an approval
+        writer and a run writer raced at the same second)."""
+        fh.seek(0, os.SEEK_END)
+        if fh.tell() == self._offset:
+            return
+        fh.seek(self._offset)
+        for line in fh.read().splitlines():
+            if not line.strip():
+                continue
+            try:
+                parsed = json.loads(line)
+                self._seq = int(parsed["seq"])
+                self._prev = parsed["hash"]
+            except (json.JSONDecodeError, KeyError, TypeError,
+                    ValueError):
+                continue
+
     def write(self, *, run: str, state: str, site: str, url: str, action: str,
               target: str = "", rung: int | None = None, verdict: str = "allowed",
               result: str = "ok", screenshot: str = "") -> dict:
         with self._lock:
-            self._seq += 1
-            body = {
-                "seq": self._seq, "ts": _now(), "run": run, "state": state,
-                "site": site, "url": url, "action": action, "target": target,
-                "rung": rung, "verdict": verdict, "result": result,
-                "screenshot": screenshot, "prev_hash": self._prev,
-            }
-            body["hash"] = _line_hash(body)
-            if self._hmac_key is not None:
-                body["hmac"] = _line_hmac(self._hmac_key, body["hash"])
-            self._prev = body["hash"]
-            with self.path.open("a") as fh:
+            with self.path.open("a+") as fh:
+                if _fcntl is not None:
+                    _fcntl.flock(fh, _fcntl.LOCK_EX)
+                self._adopt_foreign_tail(fh)
+                self._seq += 1
+                body = {
+                    "seq": self._seq, "ts": _now(), "run": run,
+                    "state": state, "site": site, "url": url,
+                    "action": action, "target": target,
+                    "rung": rung, "verdict": verdict, "result": result,
+                    "screenshot": screenshot, "prev_hash": self._prev,
+                }
+                body["hash"] = _line_hash(body)
+                if self._hmac_key is not None:
+                    body["hmac"] = _line_hmac(self._hmac_key,
+                                               body["hash"])
+                self._prev = body["hash"]
                 fh.write(json.dumps(body) + "\n")
+                fh.flush()
+                self._offset = fh.tell()
             return body
 
 
@@ -218,8 +260,11 @@ def append_anchor(audit_path: Path, record: dict) -> Path:
     path = anchors_path(audit_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     seq, prev = 0, "GENESIS"
-    if path.exists():
-        for raw in path.read_text().splitlines():
+    with path.open("a+") as fh:
+        if _fcntl is not None:
+            _fcntl.flock(fh, _fcntl.LOCK_EX)
+        fh.seek(0)
+        for raw in fh.read().splitlines():
             if not raw.strip():
                 continue
             try:
@@ -231,14 +276,14 @@ def append_anchor(audit_path: Path, record: dict) -> Path:
                 raise ValueError(
                     f"anchors file {path.name} is corrupt - refusing "
                     "to chain a new anchor onto damaged history") from exc
-    body = {"anchor_seq": seq + 1, "run": record.get("run"),
-            "audit_seq": record.get("audit_seq"),
-            "audit_hash": record.get("audit_hash"),
-            "audit_lines": record.get("audit_lines"),
-            "ts": _now(), "prev_anchor": prev}
-    body["anchor"] = _line_hash(body)
-    with path.open("a") as fh:
+        body = {"anchor_seq": seq + 1, "run": record.get("run"),
+                "audit_seq": record.get("audit_seq"),
+                "audit_hash": record.get("audit_hash"),
+                "audit_lines": record.get("audit_lines"),
+                "ts": _now(), "prev_anchor": prev}
+        body["anchor"] = _line_hash(body)
         fh.write(json.dumps(body) + "\n")
+        fh.flush()
     return path
 
 
