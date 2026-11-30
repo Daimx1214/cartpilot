@@ -3,23 +3,33 @@
 - **Event:** Agentware (Hackathon Raptors, Hackathon 06), Nov 27–30, 2026
 - **Track:** Browser Agent
 - **Team:** Sohan Halwa (Daim Ali, Ali Abdullah)
-- **One-line pitch:** An unattended restocking agent that compares
-  suppliers on landed cost, fills the winner's cart, verifies it — and
-  stops at checkout for a human, because paying is a capability it
-  simply does not have.
+- **One-line pitch:** An unattended restocking agent that takes a
+  typed shopping list, compares the whole basket across suppliers on
+  total cost, fills and verifies the winner's cart, stops at checkout
+  for a human — and, only after that human approves, completes the
+  order on the sandbox test store with its fake card. Real payment
+  is a capability it simply does not have.
 
 ## What the agent does
 
-Runs a standing order from `job.yml`: for each approved supplier it
-signs in with a vault-held test account, navigates search → product,
-extracts price / shipping / stock / delivery deterministically, scans
-every page for planted instructions, normalises currencies to USD,
-ranks eligible suppliers by landed cost per unit, fills the winner's
-cart with the job quantity, re-reads the cart to verify it, stops at
-the checkout boundary, and writes an approval item with a full evidence
-pack (trace, screenshots, hash-chained audit). A human approves or
-rejects in the dashboard or CLI; approval records the decision only —
-no payment code path exists.
+Runs a shopping list from `job.yml` or the chat UI: a deterministic
+parser turns the typed list into a basket (quantities required —
+an unreadable line is a validation error, never a guess). For each
+approved supplier it signs in with a vault-held test account,
+navigates search → product for every item, extracts price /
+shipping / stock / delivery deterministically, scans every page
+for planted instructions, normalises currencies to USD, and ranks
+suppliers that stock the WHOLE basket by total basket cost. It
+fills the winner's cart, re-reads the cart to verify it, stops at
+the checkout boundary, and writes an approval item with a full
+evidence pack (trace, screenshots, hash-chained audit). A human
+approves or rejects in the dashboard or CLI. The decision itself
+moves no money; after an approval, the separate sandbox completer
+(`complete.py`) may finish the order on the localhost sandbox
+store only — re-verifying the cart against the approval record
+first, and claiming success only when the store's own
+confirmation shows an order id. Price-watch runs and real stores
+have no completion path at all.
 
 Run states: SIGN_IN → NAVIGATE → EXTRACT → COMPARE → ACT →
 AWAIT_APPROVAL, with NEEDS_HUMAN (tie / suspicious winner / cart

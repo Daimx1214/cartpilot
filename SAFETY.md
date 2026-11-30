@@ -35,8 +35,10 @@ and the known limits.
    the run/demo/schedule commands).
 2. **Action allowlist** — exactly eight actions exist: `goto, click,
    type, select, scroll, screenshot, extract, add_to_cart`. Anything
-   else (including `pay`, which has no implementation at all) is denied
-   and audited before it can do anything.
+   else (including `pay`, which is not an action at all) is denied
+   and audited before it can do anything. The sandbox completion
+   path (below) adds no ninth action: it presses the sandbox
+   store's own submit button through the ordinary gated `click`.
 3. **Domain allowlist** — the target URL's host must be on the job's
    `allow_domains` (ships as `[localhost]`). An off-list navigation —
    including one a page tries to lure the agent into — is denied at
@@ -63,11 +65,36 @@ and the known limits.
   Proven live: page-level `fetch` POSTs to `/checkout/pay`, bare
   `/checkout` and `/orders` were all aborted and the shops recorded
   zero orders (pytest + trap W10).
+  **The single exception** is a one-shot *payment permit*, and it
+  exists only inside the sandbox completion path (next point): a
+  predicate bound to one run, one localhost supplier and that
+  supplier's own `/checkout/pay` path, which lets exactly ONE POST
+  through and is then spent. Every other caller — every run,
+  always — passes no permit and gets the unconditional block.
 - **Checkout boundary:** the controller detects checkout pages
   (card fields / pay controls / checkout URL) and stops there. The
   run's terminal success state is AWAIT_APPROVAL — a human decides,
-  and the decision is recorded in the audit log. Approval never
-  triggers a payment; no such code exists.
+  and the decision is recorded in the audit log. The decision
+  itself moves no money.
+- **Sandbox completion (the only payment-shaped path):** after an
+  explicit APPROVE, a separate completer (`complete.py`, CLI:
+  `cartpilot complete`) may finish the order — under all of these
+  fences, checked in one pure function before any browser starts:
+  the approval record must say `approved`; the run must be a
+  strict-mode basket run with a priced basket; the winner must be
+  a `sandbox`-adapter supplier on a **localhost** URL from the
+  job's own supplier list. Price-watch runs and real-store
+  adapters are refused outright — they have no completion path.
+  The completer then re-builds the cart in a fresh session and
+  re-verifies it line by line against the approval record (any
+  drift aborts), approaches checkout, and — via the one-shot
+  permit above — presses the store's fake-card submit. Success is
+  recorded **only** when the store's own confirmation page shows
+  an order id and the store's order probe agrees; anything else
+  is recorded as a failure. Real payment remains impossible: no
+  real gateway exists in the code, no real card data exists
+  anywhere (the sandbox stores ship a prefilled FAKE test card),
+  and no permit can be constructed for a non-localhost host.
 - **Credentials:** supplier logins live only in environment variables
   (`.env`, gitignored), are registered for redaction the moment the
   vault reads them, and are typed **only** when the current URL is

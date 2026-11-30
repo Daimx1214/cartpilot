@@ -51,13 +51,16 @@ from .tools.browser_tools import BrowserTools
 
 
 def _ensure_shops() -> None:
-    """Start the three sandbox shops if they are not already up
-    (same helper the CLI and the web runner use)."""
+    """Start the three sandbox shops unless they are already up
+    (start_shops binds unconditionally, so check first - the test
+    suite and the live server both keep their own instances)."""
     import sys
     repo = Path(__file__).resolve().parents[2]
     if str(repo) not in sys.path:
         sys.path.insert(0, str(repo))
     from sandbox_shops.run_shops import start_shops, wait_ready
+    if wait_ready(timeout=1.5):
+        return
     start_shops()
     wait_ready()
 
@@ -199,11 +202,13 @@ class SandboxCompleter:
         if kill.engaged():
             return {"run": run_id, "status": "refused",
                     "reason": "kill switch is engaged"}
-        lock = RunLock(self.root, run_id + "-complete")
-        if not lock.acquire():
+        lock = RunLock(self.root / "state"
+                       / f"complete-{run_id}.lock")
+        acquired, holder = lock.acquire()
+        if not acquired:
             return {"run": run_id, "status": "refused",
-                    "reason": "a completion for this run is already "
-                              "in progress"}
+                    "reason": f"a completion for this run is already "
+                              f"in progress ({holder})"}
         try:
             return self._complete_locked(run_id, record, job, sup, kill)
         finally:
@@ -317,9 +322,11 @@ class SandboxCompleter:
                 try:
                     with urlopen(sup.base_url.rstrip("/") + "/__orders",
                                  timeout=5) as resp:
-                        orders = json.loads(resp.read())
+                        payload = json.loads(resp.read())
+                    orders = (payload.get("orders")
+                              if isinstance(payload, dict) else payload)
                     probe_ok = any(o.get("order_id") == order_id
-                                   for o in orders)
+                                   for o in orders or [])
                 except Exception:
                     probe_ok = False
                 completion = {

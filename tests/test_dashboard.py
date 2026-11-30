@@ -38,16 +38,28 @@ def test_home_is_friendly_chat_page(client):
     body = client.get("/").data
     # Responsive: the page must declare a mobile viewport (360px phones).
     assert b'name="viewport"' in body
-    # The plain-language intro + safety promise a first-time visitor
-    # (and Daim on his phone) reads before touching anything.
-    assert b"self-driving buying clerk" in body
-    assert b"payment" in body and b"nahi" in body
-    # Everything happens on this one page: chat, steps, result, status.
+    # The GPT-inspired layout the master prompt requires: sidebar
+    # with the named sections, main chat, composer, Stop Agent.
+    assert b'id="sidebar"' in body
     assert b'id="chat"' in body
-    assert b'id="steps"' in body
-    assert b'id="compare"' in body
-    assert b'id="statusCard"' in body
+    assert b'id="listInput"' in body
     assert b'id="kill"' in body
+    assert b"New Shopping" in body
+    assert b"Shopping History" in body
+    assert b"Completed Sandbox Orders" in body
+    assert b"Pending Approvals" in body
+    assert b"Cancelled Orders" in body
+    assert b"Agent Activity" in body
+    # Theme system: light/dark/system, persisted, applied pre-paint.
+    assert b"cp-theme-mode" in body
+    assert b"#F7F7F8" in body and b"#212121" in body
+    assert b"#10A37F" in body
+    # The approval actions use the master prompt's exact labels.
+    assert b"APPROVE SANDBOX ORDER" in body
+    assert b"REJECT ORDER" in body
+    # Honest image support: the page states recognition is not
+    # available instead of pretending to read photos.
+    assert b"Image recognition is not available" in body
     # The technical surfaces stay one tap away, not deleted.
     assert b'href="/monitor"' in body
     assert b'href="/replay"' in body

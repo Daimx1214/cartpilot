@@ -3,14 +3,18 @@
 **Track: Browser Agent (Agentware, Hackathon Raptors) — Team Sohan Halwa**
 
 CartPilot is an unattended browser agent that restocks a small business:
-it signs in to each approved supplier, reads the real price, shipping,
-stock and delivery for the target product, compares suppliers on
-**landed cost per unit** (price + shipping, currency-normalised), fills
-the winner's cart with the job quantity, **verifies the cart by
-re-reading it**, and then **stops at checkout and waits for a human
-approval**. It has no payment tool at all — paying is not a capability
-that exists in the code, so it cannot happen by accident, by bug, or by
-a web page asking nicely.
+you type a shopping list ("20 USB-C cable 2m, 10 HDMI cable 2m"), it
+signs in to each approved supplier, reads the real price, shipping,
+stock and delivery for **every item**, compares suppliers on the
+**total basket cost** (items + shipping, currency-normalised), fills
+the winner's cart, **verifies the cart by re-reading it**, and then
+**stops at checkout and waits for a human approval**. After an
+explicit approval it may complete the order — **only on the sandbox
+test stores, with their fake test card** (see "Sandbox completion"
+below). Real payment does not exist in the code: no real gateway, no
+real card data, and the completion path refuses every non-localhost
+store before a browser even starts, so paying for real cannot happen
+by accident, by bug, or by a web page asking nicely.
 
 The headline job runs against three local sandbox shops (no real
 accounts, no real money, $0 cost); a second shipped job runs the same
@@ -22,18 +26,45 @@ evidence in the report — and never obeyed.
 
 ## Live demo (browser only, no terminal)
 
-The dashboard can run the sandbox demo itself: with
-`CARTPILOT_WEB_RUN=1` set by the operator, the live monitor gains a
-**Run demo** button - press it and the whole procurement run streams
-live (screenshots, comparison, audit trail), ends at AWAIT_APPROVAL,
-and can be halted with the same page's kill switch and stepped
-through afterwards on `/replay`. Web runs are restricted in code to
-the sandbox job (`job.yml`, localhost shops only - see
-`src/cartpilot/webrun.py`); real-shop jobs cannot be started from
-the web. `webapp.py` + the root `Dockerfile` package exactly this
-instance for a Docker host (Hugging Face Spaces layout, port 7860);
-the Space itself activates once the hosting account has the required
-subscription - the code and image definition are ready as shipped.
+The home page is a chat-style shopping UI (light / dark / system
+themes, fully responsive): type a shopping list — e.g.
+`20 USB-C cable 2m, 10 HDMI cable 2m` — press **Run Shopping**, and
+the run streams live in the chat: every store visit, price, stock
+and delivery it reads, the whole-basket comparison, the verified
+cart, and the stop at checkout. The approval card shows the priced
+basket with **APPROVE SANDBOX ORDER** / **REJECT ORDER**; approving
+completes the order on the sandbox store and the card ends with
+the store's own order ID. Sidebar sections (Shopping History,
+Completed Sandbox Orders, Pending Approvals, Cancelled Orders,
+Agent Activity) are all rendered from the real run records.
+With `CARTPILOT_WEB_RUN=1` set by the operator the page can start
+runs and completions; without it, it is a read-only live view.
+Web runs are restricted in code to the sandbox job (`job.yml`,
+localhost shops only - see `src/cartpilot/webrun.py`); real-shop
+jobs cannot be started from the web. The page can be halted at any
+moment with the **Stop Agent** button (the kill switch), and runs
+can be stepped through afterwards on `/replay`; `/monitor` keeps
+the original engineer-facing live view. `webapp.py` + the root
+`Dockerfile` package exactly this instance for a Docker host
+(Hugging Face Spaces layout, port 7860); the Space itself
+activates once the hosting account has the required subscription -
+the code and image definition are ready as shipped.
+
+## Sandbox completion
+
+Approving a run records the decision — and, for sandbox runs,
+unlocks the one payment-shaped path in the project
+(`src/cartpilot/complete.py`; CLI: `cartpilot complete --run
+<r_id>`; the chat UI starts it automatically after a web
+approval). It refuses — before any browser starts — anything that
+is not an approved, strict-mode basket run whose winner is a
+localhost sandbox store. It then re-builds the cart in a fresh
+session, re-verifies it against the approval record, and submits
+the store's fake-card checkout through a one-shot network permit
+bound to that store's own `/checkout/pay`. Success is claimed
+only when the store's confirmation page shows an order ID (the
+store's `/__orders` probe must agree). Price-watch runs and real
+stores can never complete. Full fences: SAFETY.md.
 
 ## Quickstart (judges: under 15 minutes, zero accounts)
 
@@ -85,7 +116,7 @@ Then look at what it did:
 make audit                       # verify the hash-chained audit log
 python3 -m cartpilot.cli serve   # dashboard (live state over SSE) + replay on :8200
 python3 -m cartpilot.cli approve # list / decide the pending approval
-make test                        # 124 pytest tests (unit + browser)
+make test                        # pytest suite (unit + browser + e2e)
 make trappack                    # official web traps + own W1-W11 traps
 ```
 
@@ -95,8 +126,10 @@ a down shop fails the check. The `.agentware.toml` in this repo uses
 `track = "Browser Agent"`, the same human-readable format as the
 sibling project's accepted file.
 
-Approving an item records the human's decision in the audit log. It
-never triggers a payment — there is still no code path that pays.
+Approving an item records the human's decision in the audit log.
+The decision itself never pays; afterwards, the fenced sandbox
+completion (above) may finish that one order on its localhost
+test store. No code path pays a real store, ever.
 
 ## The job file
 
@@ -111,6 +144,14 @@ criteria:  { rank_by: landed_cost_per_unit, min_stock: 20, max_delivery_days: 7 
 safety:    { allow_domains: [localhost], stop_at: checkout }
 llm:       { provider: mock }              # deterministic by default
 ```
+
+A job may instead name a whole basket — `items: [{product: ...,
+quantity: ...}, ...]` — and strict mode then requires ONE supplier
+to stock every item and ranks on the total basket cost. The chat
+UI builds exactly such a job from the typed list (the template's
+suppliers/criteria/safety are kept; only the basket changes).
+`product`/`quantity` remain supported and behave as a one-item
+basket.
 
 The same job is idempotent per day (B2): running it twice in one day is
 a recorded no-op. `cartpilot schedule job.yml` runs it when a week has
@@ -441,8 +482,10 @@ job-real.yml          the script-driven practice-store segment's record
 DEMO.md               shot list + one-command demo flows (no video yet)
 src/cartpilot/        agent: controller, storefront adapters, browser
                       tool layer, safety gate, injection scanner,
-                      extraction, comparison, reports, dashboard, CLI,
-                      proxy relay for external runs
+                      extraction (incl. the deterministic list parser),
+                      basket comparison, reports, dashboard, CLI,
+                      sandbox completer (complete.py), proxy relay
+                      for external runs
 sandbox_shops/        the three seeded supplier shops (Flask)
 trappack/             official-case adapter + TrapMart (own traps W1-W11)
 tests/                pytest suite (unit + live browser)
