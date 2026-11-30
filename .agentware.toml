@@ -1,3 +1,3 @@
 track = "Browser Agent"
-pitch = "CartPilot compares three suppliers in a real browser, fills the cart on the best landed cost, and stops at checkout by construction - the payment action does not exist."
+pitch = "CartPilot compares three suppliers in a real browser, fills the cart on the best total basket cost, and stops at checkout for human approval - after an explicit approval it completes the order only on the sandbox test store with its fake card. Real payment does not exist."
 team = "Sohan Halwa"

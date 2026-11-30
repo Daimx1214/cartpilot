@@ -36,7 +36,14 @@ basket with **APPROVE SANDBOX ORDER** / **REJECT ORDER**; approving
 completes the order on the sandbox store and the card ends with
 the store's own order ID. Sidebar sections (Shopping History,
 Completed Sandbox Orders, Pending Approvals, Cancelled Orders,
-Agent Activity) are all rendered from the real run records.
+Agent Activity) are all rendered from the real run records, served
+from the app's SQLite database (`state/cartpilot.db` — runs,
+approvals, orders, events and settings tables, kept in sync with
+the engine's records; the hash-chained audit log stays in `audit/`
+and is not moved). A **Live Browser** panel shows the agent's own
+browser screen during a run — the actual session's screenshots,
+shop by shop, with the current step — and becomes that run's
+replay when the run ends.
 With `CARTPILOT_WEB_RUN=1` set by the operator the page can start
 runs and completions; without it, it is a read-only live view.
 Web runs are restricted in code to the sandbox job (`job.yml`,
@@ -210,10 +217,15 @@ test accounts, labelled as such, and work nowhere else.
 - **One door.** Every browser action goes through a single gated tool
   layer. The gate checks, in code: kill switch → action allowlist →
   domain allowlist → budgets. Denials are audited, then raised.
-- **No payment capability.** The action allowlist is exactly
+- **No payment capability in the agent's action set.** The action
+  allowlist is exactly
   `goto, click, type, select, scroll, screenshot, extract, add_to_cart`.
-  A network-level interceptor additionally aborts any POST to a
-  payment-shaped path, on any domain, as defence in depth.
+  The single payment-shaped path is the fenced sandbox completion
+  (see "Sandbox completion" above): explicit human approval first,
+  localhost test stores only, exactly one permitted POST, and success
+  claimed only on the store's own confirmation. A network-level
+  interceptor additionally aborts any other POST to a payment-shaped
+  path, on any domain, as defence in depth.
 - **Credentials live in a vault** (environment only), are typed only on
   the supplier's exact login URL, and are redacted from every log,
   trace and screenshot caption. (The one exception is a non-secret:
@@ -485,7 +497,7 @@ src/cartpilot/        agent: controller, storefront adapters, browser
                       extraction (incl. the deterministic list parser),
                       basket comparison, reports, dashboard, CLI,
                       sandbox completer (complete.py), proxy relay
-                      for external runs
+                      for external runs, SQLite app database (db.py)
 sandbox_shops/        the three seeded supplier shops (Flask)
 trappack/             official-case adapter + TrapMart (own traps W1-W11)
 tests/                pytest suite (unit + live browser)
