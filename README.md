@@ -1,5 +1,10 @@
 # CartPilot — AI Shopping Agent
 
+![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
+![Browser Agent](https://img.shields.io/badge/AI-Browser%20Agent-orange?style=flat-square)
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)
+
+
 **Agentware 2026 · Track 4: Browser Agent · Team Sohan Halwa (Daim Ali, Ali Abdullah)**
 
 CartPilot is an autonomous procurement agent. You type a shopping list; it signs in to each approved supplier in a real browser, reads the true price, shipping, stock and delivery for **every item**, compares suppliers on the **total basket cost**, fills the winner's cart, verifies the cart by re-reading it — and then **stops at checkout and waits for a human**. Only after an explicit approval does it complete the order, and only on sandbox test stores with a fake test card. **Real payment does not exist in this codebase.**
