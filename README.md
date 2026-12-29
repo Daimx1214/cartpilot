@@ -159,3 +159,9 @@ traces/ approvals/ screenshots/ audit/    evidence from the sample runs
 ```
 
 **Cost: $0. Licence: MIT. Team Sohan Halwa.**
+
+## Author
+
+**Daim Ali** — Full Stack Developer
+
+[Portfolio](https://daim-portfolio-wine.vercel.app) · [LinkedIn](https://www.linkedin.com/in/daimx1214) · [Fiverr](https://www.fiverr.com/daimx1214) · [Email](mailto:daimx1214@gmail.com)
